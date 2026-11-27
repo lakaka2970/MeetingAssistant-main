@@ -377,7 +377,6 @@ function renderHero(a) {
 }
 function answerHtml(a) {
   let html = '';
-  if (a.qa) html += `<div class="qa"><b>资料里的原话</b>${escapeHtml(a.qa)}</div>`;
   html += mdHtml(a.text);
   if (a.state === 'error') html += `<p class="failed">⚠ ${escapeHtml(a.error || '失败')}</p>`;
   // the check card rides below the answer it reviewed — the original answer
@@ -484,7 +483,7 @@ function archiveCurrent() {
   // 定时器也一并作废 —— 它绑的是 hero 那一个 id。
   clearCheckIdle();
   if (a.check && a.check.streaming) a.check = { ...a.check, streaming: false };
-  if (!a.text && !a.qa && !a.error) return;
+  if (!a.text && !a.error) return;
   const el = document.createElement('div');
   el.className = 'ans';
   el.dataset.kind = 'ans';
@@ -742,8 +741,8 @@ function showHistoryItem(it) {
   if (it.error) { a.state = 'error'; a.error = it.error; } else a.state = 'done';
   renderHero(a);
   if (a.question) { heroQ.hidden = false; heroQ.textContent = `Q：${a.question.slice(0, 300)}`; }
-  // 历史条目没有时间戳（桌面 StoredTurn 也没有），所以这里只报出处
-  heroMeta.textContent = it.qaRef ? `历史回答 · 资料：${it.qaRef}` : '历史回答';
+  // 历史条目没有时间戳（桌面 StoredTurn 也没有）
+  heroMeta.textContent = '历史回答';
 }
 
 function controlReply(msg) {
@@ -833,8 +832,7 @@ function handle(msg) {
 
     // 面试答案
     case 'a':
-      if (msg.phase === 'qa') { const a = touch(msg.id, 'a'); a.qa = msg.answer; renderHero(a); }
-      else if (msg.phase === 'web') {
+      if (msg.phase === 'web') {
         const a = touch(msg.id, 'a');
         a.origin = 'model+web';
         if (msg.sources && msg.sources.length) {

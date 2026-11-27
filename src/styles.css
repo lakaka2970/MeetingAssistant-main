@@ -1189,60 +1189,6 @@ body {
   word-break: break-all;
 }
 
-/* ---- knowledge-base prepared-answer hit (shown verbatim, then enriched) ---- */
-.turn-qa {
-  background: var(--surface-soft);
-  border: 1px solid var(--border-1);
-  border-left: 3px solid #2ea05c;
-  border-radius: 6px;
-  padding: 6px 8px;
-  margin-bottom: 4px;
-}
-
-.turn-qa-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 4px;
-  min-width: 0;
-}
-
-.turn-qa-badge {
-  font-size: 10px;
-  color: #86dda9;
-  background: var(--on-bg);
-  border-radius: 4px;
-  padding: 1px 6px;
-  flex-shrink: 0;
-}
-
-.turn-qa-q {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-.turn-qa-ref {
-  font-size: 10px;
-  color: var(--text-faint);
-  flex-shrink: 0;
-}
-
-.turn-qa-body {
-  /* the prepared answer is read aloud as-is: full size, its own emphasis */
-  color: var(--text-body);
-}
-
-.turn-qa-note {
-  font-size: 10px;
-  color: var(--text-faint);
-  margin: 2px 0 4px;
-}
-
 /* ---- streamed model reasoning (thinking models), collapsed ---- */
 .turn-reasoning {
   margin: 0 0 6px;

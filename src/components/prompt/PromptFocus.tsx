@@ -99,23 +99,6 @@ export function PromptFocus({
       <span className="answer-error">{turn.error}</span>
     ) : (
       <>
-        {turn.qa && (
-          <div className="turn-qa" data-exact={turn.qa.exact ? '1' : '0'}>
-            <div className="turn-qa-head">
-              <span className="turn-qa-badge">
-                {turn.qa.exact ? t.answer.qaBadgeExact : t.answer.qaBadge}
-              </span>
-              <span className="turn-qa-q" title={turn.qa.question}>
-                {turn.qa.question}
-              </span>
-              {turn.qa.ref && <span className="turn-qa-ref">{turn.qa.ref}</span>}
-            </div>
-            <div className="turn-qa-body prompt-answer">
-              <MathText text={turn.qa.answer} />
-            </div>
-          </div>
-        )}
-        {turn.qa && <div className="turn-qa-note">{t.answer.qaEnrichedNote}</div>}
         {!!turn.reasoning && (
           <details className="turn-reasoning">
             <summary>{t.answer.reasoningToggle}</summary>

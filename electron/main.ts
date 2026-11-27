@@ -3073,25 +3073,19 @@ function bootstrap(): void {
         const top = r.qa[0];
         if (top) {
           qaHit = { question: top.question, answer: top.answer };
-          sendEv({
-            requestId: payload.requestId,
-            kind: 'qa',
-            hit: {
-              question: top.question,
-              answer: top.answer,
-              ref: top.ref,
-              score: top.score,
-              exact: top.exact,
-            },
-          });
           console.log(
             `[rag] prepared answer hit (${top.exact ? 'literal' : 'semantic'} ${top.score}) in ${r.ms}ms`,
           );
-        } else if (r.hits.length) {
+        }
+        // A prepared answer never REPLACES the document recall: a pair can be
+        // nearby on the topic while answering a different question (measured:
+        // a thread-pool question pulled a process-thread-limit pair at 0.61).
+        // The docs are what lets the model correct such a pair.
+        if (r.hits.length) {
           ragContext = r.hits.map(
             (h: RagHitView) => `[${h.source}${h.ref ? '|' + h.ref : ''}] ${h.text}`,
           );
-        } else if (q.length >= MIN_QUERY_CHARS) {
+        } else if (!top && q.length >= MIN_QUERY_CHARS) {
           // a real question the knowledge base has nothing on — the web.
           // ③ 先答后补: NEVER awaited here; the answer starts on the model's
           // own knowledge and whatever the search returns is appended after
@@ -3132,6 +3126,7 @@ function bootstrap(): void {
         qaHit: isTranslate ? undefined : qaHit,
         consistencyHint: isTranslate ? undefined : factsHint,
         skillInstruction,
+        richness: settings.data.llm.answerRichness,
         background: isTranslate ? undefined : payload.background || (hasMaterial ? undefined : knowledge.text),
       });
 

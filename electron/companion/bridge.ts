@@ -324,17 +324,6 @@ export class CompanionBridge {
       case 'delta':
         this.bufferDelta('a', ev.requestId, ev.text);
         break;
-      case 'qa':
-        this.flush();
-        this.push({
-          type: 'a',
-          phase: 'qa',
-          id: ev.requestId,
-          question: ev.hit.question,
-          answer: ev.hit.answer,
-          ...(ev.hit.ref ? { ref: ev.hit.ref } : {}),
-        });
-        break;
       case 'web':
         this.flush();
         this.push({ type: 'a', phase: 'web', id: ev.requestId, sources: ev.sources });

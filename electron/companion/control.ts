@@ -221,7 +221,6 @@ export function buildHistoryPayload(turns: StoredTurn[]): HistoryMessage {
       kind: t.kind,
       label: t.label,
       text,
-      qaRef: t.qa?.ref,
       error: t.error,
     };
   });

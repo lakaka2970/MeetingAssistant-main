@@ -118,8 +118,6 @@ export interface HistoryItemView {
   /** the question it answers */
   label: string;
   text: string;
-  /** prepared-answer hit this came from, so the phone can badge it */
-  qaRef?: string;
   error?: string;
 }
 
@@ -160,7 +158,6 @@ export type CompanionMessage =
   /** one finished transcript line */
   | { type: 'line'; id: number; speaker: string; text: string; ts: number }
   /** an interview answer: a = answer */
-  | { type: 'a'; phase: 'qa'; id: string; question: string; answer: string; ref?: string }
   | { type: 'a'; phase: 'web'; id: string; sources: { title: string; url: string }[] }
   | { type: 'a'; phase: 'delta'; id: string; text: string }
   | { type: 'a'; phase: 'done'; id: string; text: string; ms: number }

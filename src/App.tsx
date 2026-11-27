@@ -470,9 +470,6 @@ export function App() {
             if (ev.kind === 'delta') return { ...t, text: t.text + ev.text };
             if (ev.kind === 'reasoning') return { ...t, reasoning: (t.reasoning ?? '') + ev.text };
             if (ev.kind === 'done') return { ...t, text: ev.text || t.text, status: 'done' };
-            // a prepared answer arrives before any token: show it at once and
-            // let the stream below it be the AI's enrichment
-            if (ev.kind === 'qa') return { ...t, qa: ev.hit };
             if (ev.kind === 'web') return { ...t, web: ev.sources };
             if (ev.kind === 'web-pending') return { ...t, webPending: true };
             if (ev.kind === 'web-sup') return { ...t, webSup: ev.text, webPending: false };

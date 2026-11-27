@@ -189,9 +189,6 @@ const zh = {
     deleteConfirm: (name: string) =>
       `删除会话「${name}」？其对话、转录与已索引的简历/JD 都会一并清除，不可恢复。`,
     /** knowledge-base Q&A direct hit */
-    qaBadge: '📚 知识库命中',
-    qaBadgeExact: '📚 命中你准备的答案',
-    qaEnrichedNote: '↓ 以下是 AI 在其基础上充实的回答',
     /** collapsible streamed reasoning from a thinking model */
     reasoningToggle: '🧠 思考过程',
     /** web-search fallback sources */
@@ -1008,9 +1005,6 @@ const en: Dict = {
     deleteConfirm: (name: string) =>
       `Delete session “${name}”? Its answers, transcript and indexed resume/JD are removed permanently and cannot be restored.`,
     /** knowledge-base Q&A direct hit */
-    qaBadge: '📚 Knowledge-base hit',
-    qaBadgeExact: '📚 Your prepared answer',
-    qaEnrichedNote: '↓ Below: the same answer enriched by the AI',
     /** collapsible streamed reasoning from a thinking model */
     reasoningToggle: '🧠 Reasoning',
     /** web-search fallback sources */

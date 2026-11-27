@@ -15,6 +15,7 @@
 import type { ChatMessage } from './adapter';
 import { classifyQuestion, isLikelyQuestion, type QuestionKind } from '../../shared/textHeuristics';
 import { PERSONA_TEXT_MAX, PROMPT_OVERRIDE_MAX_CHARS } from '../../shared/personas';
+import type { AnswerRichness } from '../../shared/answerStyle';
 import {
   DEFAULT_PERSONA_HEAD,
   DEFAULT_PERSONA_TAIL,
@@ -192,13 +193,21 @@ export const MAX_QA_ANSWER_CHARS = 4000;
  * putting it in the stable prefix would break the provider's prefix cache on
  * every different question.
  */
-export function formatQaBlock(question: string, answer: string): string {
+export function formatQaBlock(question: string, answer: string, hasDocs = false): string {
   return [
     `【我的标准答案】（知识库命中「${question.trim().slice(0, 120)}」，这是我提前准备的答案）`,
     answer.trim().slice(0, MAX_QA_ANSWER_CHARS),
-    '—— 要求：其中的人物、数字、项目、结论必须原样保留、不得改写或质疑；',
-    '   在此基础上把它充实成我可以照着念的完整回答：补足一两个支撑细节、让前后衔接自然；',
-    '   不要新增我没准备的事实，也不要把原文另抄一遍后再接一段。',
+    ...(hasDocs
+      ? [
+          '—— 要求：这是我提前准备的参考答案，可作为要点与表达框架；',
+          '   事实（项目、代码、数字）以【知识库召回】的资料为准，两者冲突时采用资料；',
+          '   资料没写到的细节不要编造。',
+        ]
+      : [
+          '—— 要求：其中的人物、数字、项目、结论必须原样保留、不得改写或质疑；',
+          '   在此基础上把它充实成我可以照着念的完整回答：补足一两个支撑细节、让前后衔接自然；',
+          '   不要新增我没准备的事实，也不要把原文另抄一遍后再接一段。',
+        ]),
   ].join('\n');
 }
 
@@ -313,9 +322,8 @@ export interface AnswerPromptInput {
   /** recalled blocks whose figures are not settled — see {@link formatRagContext} */
   ragConflicts?: string[];
   /**
-   * Prepared-answer direct hit from the knowledge base. When present the UI has
-   * already shown the verbatim answer, so the model's job is enrichment only —
-   * see {@link formatQaBlock}.
+   * Prepared-answer direct hit from the knowledge base: reference material the
+   * model may build on (see {@link formatQaBlock}); never shown as its own block.
    */
   qaHit?: { question: string; answer: string };
   /** web-search summary lines (KB-miss fallback) — see {@link formatWebBlock} */
@@ -324,6 +332,11 @@ export interface AnswerPromptInput {
   consistencyHint?: string;
   /** matched /trigger skill directive (upgrade P3, free mode only) */
   skillInstruction?: string;
+  /**
+   * The style rung. Free mode has no stable prefix, so the ladder's directives
+   * (notably "no code blocks" on 精简/标准) have to be injected here.
+   */
+  richness?: AnswerRichness;
 }
 
 /**
@@ -352,7 +365,7 @@ export function formatRagContext(lines: string[], conflicts: string[] = []): str
       '必须把各口径及其出处分别说出、并说明以哪个为准及依据；不得只挑一个念，也不得自行折中或编造第三个数字。' +
       '若被追问，直接承认存在两个口径并给出核对方式。'
     : '';
-  return `【知识库召回】（检索到的相关历史资料，供回答参考）\n${picked.join('\n')}${warn}`;
+  return `【知识库召回】（我自己导入的项目/技术资料，属于我的真实材料；涉及项目、代码、数字时以此为准）\n${picked.join('\n')}${warn}`;
 }
 
 /** Keep the most recent lines within the char budget (oldest dropped first). */
@@ -450,17 +463,17 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
 
   // Free "随便问": raw pass-through — NO meeting-assistant persona, so identity
   // / "which model are you" questions get the model's truthful answer. The
-  // transcript + KB are offered only as optional reference. The v1.0.1 layers
-  // (style / 应答人设 / 自定义指令) are deliberately NOT applied here either.
+  // transcript + KB are offered as reference: facts about the imported material
+  // come from the material, everything else stays the model's own answer.
   if (input.mode === 'free') {
+    const ragBlock = formatRagContext(input.ragContext ?? [], input.ragConflicts ?? []);
     const refs: string[] = [];
     const qa = input.qaHit;
-    if (qa?.answer.trim()) refs.push(formatQaBlock(qa.question, qa.answer));
+    if (qa?.answer.trim()) refs.push(formatQaBlock(qa.question, qa.answer, !!ragBlock));
     if (resume) refs.push(`【本人资料（简历）】\n${resume.slice(0, MAX_BACKGROUND_CHARS)}`);
     if (jd) refs.push(`【岗位JD】\n${jd.slice(0, MAX_BACKGROUND_CHARS)}`);
     const notes = (input.notes ?? '').trim();
     if (notes) refs.push(`【个人背景】\n${notes.slice(0, MAX_NOTES_PROMPT_CHARS)}`);
-    const ragBlock = formatRagContext(input.ragContext ?? [], input.ragConflicts ?? []);
     if (ragBlock) refs.push(ragBlock);
     const webBlock = formatWebBlock(input.webLines ?? []);
     if (webBlock) refs.push(webBlock);
@@ -468,8 +481,20 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
     if (skill) refs.push(`【技能指令】（必须遵守）\n${skill}`);
     if (context.length) refs.push(`【最近的对话转录】\n${context.join('\n')}`);
     const msgs: ChatMessage[] = [];
-    if (refs.length) {
-      msgs.push({ role: 'system', content: `以下资料供参考（可用可不用）：\n\n${refs.join('\n\n')}` });
+    // free mode carries no stable prefix, so the ladder's no-code rule for
+    // 精简/标准 has to ride the same system message as the reference material
+    const noCode =
+      input.richness && input.richness !== 'detailed'
+        ? '回答用文字讲清思路，不要输出代码块或伪代码。'
+        : '';
+    if (refs.length || noCode) {
+      const intro = refs.length
+        ? '以下是与问题相关的资料；涉及其中的人物、项目、代码、数字时以资料为准，其余照常回答：'
+        : '';
+      msgs.push({
+        role: 'system',
+        content: [intro, noCode, refs.join('\n\n')].filter(Boolean).join('\n\n'),
+      });
     }
     msgs.push(...(input.history ?? []));
     msgs.push({ role: 'user', content: (input.freeQuestion ?? '').trim() });
@@ -502,8 +527,8 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
   // fast-context knowledge: RAG recall + consistency warnings are per-question
   // and MUST NOT touch the stable prefix (prefix-cache safety, upgrade P0)
   const qa = input.qaHit;
-  const qaBlock = qa?.answer.trim() ? formatQaBlock(qa.question, qa.answer) : '';
   const ragBlock = formatRagContext(input.ragContext ?? []);
+  const qaBlock = qa?.answer.trim() ? formatQaBlock(qa.question, qa.answer, !!ragBlock) : '';
   const webBlock = formatWebBlock(input.webLines ?? []);
   const consistency = (input.consistencyHint ?? '').trim();
   const knowledgeBlock = [
@@ -516,8 +541,14 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
     .join('\n\n');
   const ask = q
     ? qaBlock
-      ? `面试官刚才说：\n“${q}”\n这道题我有准备的答案（见上）。请直接给出我照着念的最终版本：以准备的答案为主体并把它充实完整。`
-      : `面试官刚才说：\n“${q}”\n${hint ? hint + '\n' : ''}请直接给出我可以照着念的回答。`
+      ? ragBlock
+        ? `面试官刚才说：\n“${q}”\n这道题我有准备的答案，也检索到了相关资料。请把两者结合起来组织回答：资料是事实依据（项目、代码、数字以它为准），准备的答案提供要点和表达；两者冲突时以资料为准，资料没覆盖的细节不要编造。给我一份可以直接照着念的最终版本。`
+        : `面试官刚才说：\n“${q}”\n这道题我有准备的答案（见上）。请直接给出我照着念的最终版本：以准备的答案为主体并把它充实完整。`
+      : `面试官刚才说：\n“${q}”\n${hint ? hint + '\n' : ''}${
+          ragBlock
+            ? '请依据【知识库召回】里的资料作答（项目、代码、数字以资料为准），资料没覆盖的细节不要编造；资料不足处可以用通用理解补充，但不要讲成项目事实。'
+            : ''
+        }请直接给出我可以照着念的回答。`
     : '基于上面最近的转录，面试官最新的话需要我回应。请直接给出我可以照着念的回答。';
 
   msgs.push({ role: 'user', content: `${contextBlock}\n\n${knowledgeBlock ? knowledgeBlock + '\n\n' : ''}${ask}` });

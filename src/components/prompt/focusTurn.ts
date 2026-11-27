@@ -1,4 +1,4 @@
-import type { QaHitView, WebSourceView } from '../../../shared/protocol';
+import type { WebSourceView } from '../../../shared/protocol';
 
 export type TurnKind = 'segment' | 'continuous' | 'free' | 'translate' | 'vision';
 
@@ -11,8 +11,6 @@ export interface AnswerTurn {
   error?: string;
   /** streamed reasoning_content from a thinking model, collapsed above the answer */
   reasoning?: string;
-  /** prepared answer the knowledge base matched; shown above the AI text */
-  qa?: QaHitView;
   /** web sources behind an answer the knowledge base could not cover */
   web?: WebSourceView[];
   /** ③ web search still running after the main answer ended (runtime-only) */

@@ -307,16 +307,14 @@ describe('buildHistoryPayload (whole-session replay, capped)', () => {
     expect(hx.total).toBe(1);
   });
 
-  it('clamps a long answer to the wire budget and carries the Q&A hit ref', () => {
+  it('clamps a long answer to the wire budget', () => {
     const hx = buildHistoryPayload([
       turn({
         id: 'long',
         text: 'x'.repeat(HISTORY_TEXT_CHARS + 500),
-        qa: { question: 'q', answer: 'a', ref: '简历.docx', score: 1, exact: true },
       }),
     ]);
     expect(hx.items[0].text).toHaveLength(HISTORY_TEXT_CHARS);
-    expect(hx.items[0].qaRef).toBe('简历.docx');
     expect(hx.truncated).toBe(true);
   });
 

@@ -133,8 +133,19 @@ describe('buildAnswerMessages', () => {
     expect(joined).not.toContain('实时会议/面试助手');
     expect(joined).not.toContain('帮用户想好接下来怎么回答');
     // reference material is offered, not a persona
-    expect(joined).toContain('供参考');
+    expect(joined).toContain('与问题相关的资料');
+    expect(joined).toContain('以资料为准');
     expect(withCtx[withCtx.length - 1].content).toBe('你是什么模型');
+  });
+
+  it('free mode carries the ladder no-code rule for 精简/标准 only', () => {
+    const free = (richness: 'concise' | 'standard' | 'detailed') =>
+      JSON.stringify(
+        buildAnswerMessages({ mode: 'free', freeQuestion: '讲讲 IOCP', recentTranscript: [], richness }),
+      );
+    expect(free('concise')).toContain('不要输出代码块');
+    expect(free('standard')).toContain('不要输出代码块');
+    expect(free('detailed')).not.toContain('不要输出代码块');
   });
 
   it('answerLang hook steers the reply language (default chinese)', () => {
@@ -295,15 +306,16 @@ describe('buildStablePrefix layers (v1.0.1 prompt engineering)', () => {
   const jd = '职责：负责高并发服务。';
   const withLayers = (layers?: PromptLayers) => buildStablePrefix({ resume, jd, lang: 'chinese', layers });
 
-  // C-缓存 (spec §4): a v1.0.0 user who changes nothing must send the exact same
-  // bytes to the provider, or every prefix cache in the wild goes cold for free.
-  it('with no layers it is the v1.0.0 prefix byte-for-byte', () => {
+  // C-缓存 (spec §4): the default prefix is byte-stable — it may only move when
+  // the ladder itself changes, never per question.
+  it('with no layers it is the default ladder + legacy persona lines', () => {
     const v100 = [
       '你是我的实时面试提词器。我正在参加面试，屏幕上是面试官说话的实时转录。',
       '你输出的内容就是我接下来要照着念的话，必须遵守：',
       '- 全程用第一人称「我」，口语自然，让我可以一字不改地念出来；',
       '- 第一句先给结论或直接回应，再展开 2-3 个短要点；',
       '- 全文控制在 30-60 秒内可念完（约 150-350 字）；',
+      '- 不要输出代码块或伪代码，用文字讲清思路；',
       '- 不用 Markdown 标题、编号、加粗等书面格式，分点直接换行；',
       '- 行为/经历类问题按 STAR 展开：情境→任务→行动→结果；',
       '- 技术类问题先一句话讲思路，再给关键点，必要时给复杂度或对比结论；',
@@ -325,12 +337,13 @@ describe('buildStablePrefix layers (v1.0.1 prompt engineering)', () => {
     expect(withLayers({ styleDirectives: buildStyleDirectives('standard', 'professional') })).toBe(v100);
   });
 
-  it('the richness ladder replaces exactly the two legacy directive lines', () => {
+  it('the richness ladder swaps the directive block; only detailed keeps code', () => {
     const std = withLayers().split('\n');
     const dense = withLayers({ styleDirectives: buildStyleDirectives('detailed', 'professional') }).split('\n');
-    expect(dense).toHaveLength(std.length);
-    expect(std.map((l, i) => (l === dense[i] ? -1 : i)).filter((i) => i >= 0)).toEqual([3, 4]);
+    expect(std[3]).toContain('结论或直接回应');
     expect(dense[3]).toContain('分层展开');
+    expect(std.join('\n')).toContain('不要输出代码块');
+    expect(dense.join('\n')).not.toContain('不要输出代码块');
   });
 
   it('the expertise ladder inserts one diction line right after the directives', () => {

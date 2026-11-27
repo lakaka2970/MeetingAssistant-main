@@ -933,12 +933,6 @@ export interface StoredTurn {
   error?: string;
   /** streamed reasoning_content of a thinking model, shown collapsed */
   reasoning?: string;
-  /**
-   * Prepared-answer direct hit shown above the AI answer (knowledge-base Q&A).
-   * Persisted with the turn so a re-read of an old interview shows what the KB
-   * said, not just what the model rewrote.
-   */
-  qa?: QaHitView;
   /** web sources behind an answer the knowledge base could not cover */
   web?: WebSourceView[];
   /** ③ model-written web supplement block (persisted). webPending is
@@ -1136,9 +1130,6 @@ export type LlmEvent =
   /** streamed reasoning_content from a thinking model — shown collapsed, the
    * deltas below stay the answer itself */
   | { requestId: string; kind: 'reasoning'; text: string }
-  /** a knowledge-base Q&A direct hit: the renderer shows it immediately, the
-   * streamed deltas below are the AI's enrichment of it */
-  | { requestId: string; kind: 'qa'; hit: QaHitView }
   /** the KB missed and the web search ran: the sources behind the answer */
   | { requestId: string; kind: 'web'; sources: WebSourceView[] }
   /** ③ 先答后补: the KB missed and a web search is running behind the main
