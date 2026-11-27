@@ -13,6 +13,8 @@ import {
  */
 const LEGACY_STRUCTURE_LINE = '- 第一句先给结论或直接回应，再展开 2-3 个短要点；';
 const LEGACY_LENGTH_LINE = '- 全文控制在 30-60 秒内可念完（约 150-350 字）；';
+/** nothing above 精简 may put code in a spoken answer */
+const NO_CODE_LINE = '- 不要输出代码块或伪代码，用文字讲清思路；';
 
 /** read the 「约 150-350 字」 budget back out of a generated length line */
 function charBudget(line: string): [number, number] {
@@ -22,10 +24,11 @@ function charBudget(line: string): [number, number] {
 }
 
 describe('buildStyleDirectives defaults', () => {
-  it('reproduces the legacy persona lines verbatim on the default ladder', () => {
+  it('keeps the legacy persona lines on the default ladder, then the no-code rule', () => {
     expect(buildStyleDirectives(DEFAULT_RICHNESS, DEFAULT_EXPERTISE)).toEqual([
       LEGACY_STRUCTURE_LINE,
       LEGACY_LENGTH_LINE,
+      NO_CODE_LINE,
     ]);
   });
 
@@ -72,16 +75,26 @@ describe('buildStyleDirectives richness', () => {
 });
 
 describe('buildStyleDirectives expertise', () => {
-  it('adds no diction line for professional so the default prefix stays put', () => {
-    expect(buildStyleDirectives('standard', 'professional')).toHaveLength(2);
+  it('adds no diction line for professional', () => {
+    const professional = buildStyleDirectives('standard', 'professional');
+    const casual = buildStyleDirectives('standard', 'casual');
+    expect(professional).toHaveLength(3);
+    expect(casual.slice(0, 3)).toEqual(professional);
+    expect(casual).toHaveLength(4);
+  });
+
+  it('keeps code out of 精简/标准 and allows it only when 详细', () => {
+    expect(buildStyleDirectives('concise', 'professional')).toContain(NO_CODE_LINE);
+    expect(buildStyleDirectives('standard', 'professional')).toContain(NO_CODE_LINE);
+    expect(buildStyleDirectives('detailed', 'professional')).not.toContain(NO_CODE_LINE);
   });
 
   it('adds exactly one distinct diction line for casual and technical', () => {
     const casual = buildStyleDirectives('standard', 'casual');
     const technical = buildStyleDirectives('standard', 'technical');
-    expect(casual).toHaveLength(3);
-    expect(technical).toHaveLength(3);
-    expect(casual[2]).not.toBe(technical[2]);
+    expect(casual).toHaveLength(4);
+    expect(technical).toHaveLength(4);
+    expect(casual[3]).not.toBe(technical[3]);
   });
 });
 

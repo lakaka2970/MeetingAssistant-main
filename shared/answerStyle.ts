@@ -30,14 +30,16 @@ export const DEFAULT_RICHNESS: AnswerRichness = 'standard';
 export const DEFAULT_EXPERTISE: AnswerExpertise = 'professional';
 
 /** structure line + spoken-length line per richness step */
-const RICHNESS: Record<AnswerRichness, [string, string]> = {
+const RICHNESS: Record<AnswerRichness, string[]> = {
   concise: [
     '- 第一句先给结论，最多再补 1-2 个短要点；',
     '- 全文控制在 15-25 秒内可念完（约 60-120 字）；',
+    '- 不要输出代码块或伪代码，用文字讲清思路；',
   ],
   standard: [
     '- 第一句先给结论或直接回应，再展开 2-3 个短要点；',
     '- 全文控制在 30-60 秒内可念完（约 150-350 字）；',
+    '- 不要输出代码块或伪代码，用文字讲清思路；',
   ],
   detailed: [
     '- 第一句先给结论，再分层展开 3-5 个要点，每层一句话说清；',
