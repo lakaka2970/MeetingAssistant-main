@@ -112,6 +112,12 @@ Windows 两个包功能一致；Linux 配置目录是 `~/.config/MeetingAssistan
 - **建立语义索引**：把已绑定的知识库向量化，一次建好、离线可用，中途崩溃会跳过已完成部分继续。
   它需要下载本地嵌入模型 bge-m3（约 620 MB）；不建也能用词法检索，只是跨域词撞车纠正不了。
 
+**PDF 导入的问答对不再被截断。** 硬换行的 PDF 里一个问句会跨两行，解析器以前只认最后一行，
+于是「命中你准备的答案」拿到的常是「什么」这种碎片 —— 实测一份机器人方向八股 PDF，90 条问答里
+39 条问题不到 8 个字，81 条答案还把下一题的编号吞了进来。现在解析前先把软换行接回去，同一份文件
+只剩 1 条碎片、3 条答案仍带编号（那几条本来就不是问句）。**已经导入过的文件要移除后重新导入
+才会生效**，旧索引里的记录不会自动改写。
+
 **表格终于能看了。** 回答里的 Markdown 表格以前会把 `|` 原样印出来，挤在换行的正文里；现在渲染成
 真正的表格，列宽按表头对齐，宽表横向滚动。
 
@@ -178,6 +184,8 @@ A prepared answer is no longer printed verbatim above the model's text and then 
 Retrieval got sharper: lexical and dense channels fused with RRF (fixing costmap↔C++ map and observer↔factory collisions), alias disambiguation lifting Hit@5 to 1.0 on the evaluation set, and anaphoric follow-ups ("它", "前者", "那…呢") expanded with the previous question for search only — the prompt still shows the original wording.
 
 Building a KB is one click now. Settings → Knowledge gains **批量构建知识库…** (pick files or folders; chunk on `##` sections, numbered questions or paragraphs instead of a sliding window; keywords and aliases generated with your already-configured chat key; the produced index binds itself and the curated KB stays put) and **建立语义索引** (embed the bound KB once, offline afterwards, resumable across a crash; needs the local bge-m3 model, ~620 MB — lexical retrieval works without it).
+
+Prepared Q&A pulled from a PDF is no longer truncated. A hard-wrapped PDF splits one question across two visual lines and the parser used to read only the last one, so "your prepared answer" matched fragments like "什么": on a real robotics Q&A PDF, 39 of 90 questions were under 8 characters and 81 answers had swallowed the next question's numbering. Lines are now rejoined before parsing — the same file leaves 1 fragment and 3 answers still carrying a numbered entry (those entries are statements, not questions). Files already imported keep their old records until removed and re-imported.
 
 Tables render at last: markdown tables used to print their pipes into wrapped prose; they now become real tables, padded to the header width, wide ones scrolling sideways.
 
