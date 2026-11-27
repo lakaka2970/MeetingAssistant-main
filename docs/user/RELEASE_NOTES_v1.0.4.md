@@ -1,6 +1,6 @@
 # MeetingAssistant v1.0.4
 
-补丁 + 功能版本 · 修好了「检查更新」，并让它真的能装上 · A patch and a feature: the update check works, and can now install
+补丁 + 功能版本 · 修好「检查更新」并让它真的能装上，同时把知识库与回答质量重做 · A patch, a feature, and a rebuild: the update check works and can install, and the knowledge base finally answers
 
 > ⚠️ 安装包**未做代码签名**，Windows 会弹安全提醒；请只从本项目的 Releases 页面下载。
 > ⚠️ The installers are **not code-signed**, so Windows will warn you. Download only from this project's Releases page.
@@ -23,7 +23,7 @@
 从 v1.0.3 / v1.0.2 直接覆盖安装即可，设置与会话数据不会被删除（`%APPDATA%\MeetingAssistant\`，卸载也不清）。
 Windows 两个包功能一致；Linux 配置目录是 `~/.config/MeetingAssistant/`；macOS 本次**仍然没有**安装包。
 
-### 这个版本做两件事
+### 这个版本做三件事
 
 #### 一、修好被 v1.0.3 发布方式打断的「检查更新」
 
@@ -71,14 +71,77 @@ Windows 两个包功能一致；Linux 配置目录是 `~/.config/MeetingAssistan
 
 结论：这条链的安全性等于"github.com 的 https 没被中间人换包"。所以本版**没有**把"更新源镜像"这个口子开放出来——镜像上的 `latest.yml` 被换掉时，手上只剩一个和文件同源分发的哈希，那不构成独立防线。连不上 GitHub 的用户继续用「打开下载页面」自己下。
 
+#### 三、知识库与回答质量重做
+
+**先说一个一直没被发现的故障：嵌入 worker 从来没连上过。** 它用的是 `child_process` 那套
+`process.on('message')`，而 Electron 的 `utilityProcess` 只从 `process.parentPort` 投递消息——
+初始化指令永远收不到，worker 一声不响地等着，直到客户端 90 秒超时把它杀掉。表现就是知识库状态
+一直停在「加载中」，而这背后：
+
+- **备答命中完全不可用**（它走向量检索）；文档库、简历/JD 的语义召回、事实一致性同理。
+- 预切分的精选知识库有一条**不依赖模型**的词法通道，所以它仍在召回——但只能靠字面重合，
+  「非极大值抑制 ↔ NMS」这种同义说法、跨域词撞车都纠正不了，也永远不会命中你准备的答案。
+
+改成 `parentPort`（与语音识别 worker 同一写法）之后，向量这条路才第一次通电。**这是本版回答
+准确性的主要来源。**
+
+**回答变短、变实。** 篇幅档位（精简 / 标准 / 详细）此前只在面试提词路径生效，「随便问」整段跳过
+风格层，标准档经常回一篇详细级长文。现在三档在两种模式都生效，各自带硬字符上限和 `max_tokens`
+兜底。同时新增两条共用约束：
+
+- 不出现「知识库 / 资料 / 检索 / 召回 / 依据你项目资料」这类暴露来源的措辞，不请你贴代码、
+  不承诺「逐行核对」；不确定的细节直接省略。
+- 召回材料与问题相关时，核心结论与关键术语必须进回答，材料里的数字与口径不得改写；
+  材料之外不编造经历与指标。
+
+**命中你准备的答案时，不再把原话贴在最上面。** 以前是先把备答原样印出来，再让模型「在它基础上
+充实」，且**禁止改动其中任何事实**——一旦语义检索认错题，错的那段会用你的口吻被念出来。实测过一个
+真实错例：问「易播项目用了哪几个线程池」，召回的是「进程可以创建多少线程」，cosine 0.614、字面重合
+0.036。现在备答和召回资料一起作为参考交给模型，两者冲突以资料为准；命中门槛也加了词法校验：
+没有共同措辞时必须 cosine ≥ 0.80（真正的同义改写实测 ≥0.87，不受影响）。
+
+**检索更准。** 词法 + 语义两路用 RRF 融合，修跨域词撞车（costmap ↔ C++ map、观察者 ↔ 工厂）；
+术语别名消歧把评测集 Hit@5 提到 1.0；「它 / 前者 / 那…呢」这类指代追问会自动带上上一问去检索，
+但提示词里仍是你的原话。
+
+**建库从「懂格式才行」变成一次点击。** 设置 → 知识库多了两个按钮：
+
+- **批量构建知识库…**：选文件或文件夹，按 `##` 小节 / 题号 / 段落结构切分（不做滑动窗口），
+  用你已配置的对话 key 生成检索关键词与别名，产出索引后自动绑定。原来的精选知识库不动，
+  随时可以用旧的「选择知识库目录」切回去。
+- **建立语义索引**：把已绑定的知识库向量化，一次建好、离线可用，中途崩溃会跳过已完成部分继续。
+  它需要下载本地嵌入模型 bge-m3（约 620 MB）；不建也能用词法检索，只是跨域词撞车纠正不了。
+
+**表格终于能看了。** 回答里的 Markdown 表格以前会把 `|` 原样印出来，挤在换行的正文里；现在渲染成
+真正的表格，列宽按表头对齐，宽表横向滚动。
+
+**顺带快了不少。** 纯文本回答此前只要开了「视觉回答」就走非流式的视觉通道，要等完整结果一次性
+返回——现在只有真的带图片才走视觉，文字回答重新流式输出；前缀预热重新生效；「随便问」的 system
+头改成跨题字节稳定，第二问起能吃上服务商的前缀缓存；历史按总字符预算裁剪，最近一轮保持完整；
+空补全自动重试一次。
+
+> 代价说清楚：稳定前缀里加了口吻与忠实度约束，**升级后服务商侧的前缀缓存会冷一次**。之后只要
+> 你不改设置，字节就不再变。
+
 ### 谁应该升级
 
 - 依赖托盘「检查更新」的人：现在它才真的在工作。
 - 用 **Windows 安装版**、希望不用自己找下载页的人。
-- 其他人可以不着急：除上述两点外没有其他改动，转录、回答、做题、双屏的行为与 v1.0.3 相同。
+- **之前觉得「知识库好像没用」的人**：备答命中此前确实一次都没生效过，这一版才通电。
+- 用「随便问」觉得回答太长、太像文章的人：现在按档位收住，标准档不再回长文。
+- 只关心老功能稳不稳、不想让回答风格变化的人：这一版的口气与长度有可见变化（更短、更口语、
+  精简/标准不再输出代码块），可以等下一个版本再升。
 
 ### 已知问题与本版没测的
 
+- **语义索引不是开箱即用的**：第一次点「建立语义索引」要下载 bge-m3（约 620 MB），下不下来或
+  机器带不动 ONNX 时，检索会退回纯词法——能用，但跨域词撞车纠正不了。中途崩溃会跳过已完成语块
+  继续，不会从头再来。
+- **回答风格变了，且不可单独关掉**：精简 / 标准两档现在明确要求「用文字讲思路，确需贴代码时最多
+  3 行」。想看完整代码片段就切到「详细」档。表格渲染只是兜底——风格指令仍然要求短回答别用表格。
+- **备答命中变严了**：没有共同措辞的问题，cosine 要 ≥ 0.80 才算命中（实测真正的同义改写 ≥0.87）。
+  这条是为了不再把相邻但不同题的答案念出来；代价是极少数措辞完全不同的改写可能漏命中，此时模型
+  仍会照常作答，只是不再带着你准备的答案。
 - **隐身（🕶）在部分机器的整屏共享里显示为一个纯黑矩形，而不是让窗口消失。本版没有改动隐身逻辑**，已测到的边界记录在这里供后续定位：
   - 本机实测（Windows 11 26200 / Electron 41，跑 v1.0.3 应用本体）：隐身开启时窗口 `GetWindowDisplayAffinity` 为 `WDA_EXCLUDEFROMCAPTURE`，GDI 抓屏与系统屏幕捕获 API **两条路径**、30fps 逐帧跨越「—」隐藏 → 托盘/快捷键唤回的往返，读到的都是"窗口从捕获中消失"（与该点应用退出后的桌面基线一致），无黑帧；窗口句柄整个往返未重建。
   - `v1.0.2...v1.0.3` 里 Windows 的隐身路径一行没改，所以不是这一版的回归。
@@ -106,8 +169,25 @@ Machines that cannot self-update say so instead of showing a dead button: the po
 
 Unsigned builds, stated plainly: integrity comes from the SHA-512 in the install manifest, transport is https to GitHub, and there is no Authenticode to verify because there is no signing. That is also why no "mirror update source" is exposed in this version — a third-party-hosted manifest plus a same-origin checksum is one layer, not two. Users who cannot reach GitHub keep **Open download page**.
 
+**3. It rebuilds the knowledge base, and the answers that come out of it.** The embed worker had never connected: it used `child_process`'s `process.on('message')`, but Electron's `utilityProcess` only delivers through `process.parentPort`, so `init` was never received and the worker waited silently until the client's 90 s watchdog killed it. The KB chip sat on "loading", and behind that: prepared-answer hits never fired (they go through the vector store), nor did document-library or resume/JD semantic recall, nor fact consistency. The pre-chunked curated KB kept answering through its model-free lexical channel — but only on literal overlap, so it could not connect 非极大值抑制 to NMS or disambiguate cross-domain term collisions, and it never surfaced a prepared answer. Switching to `parentPort` (the ASR worker's pattern) is what turns the vector path on for the first time, and it is the main source of this release's accuracy gain.
+
+Answers are shorter and truer. The richness ladder used to apply only on the interview path; free ask skipped the style layer entirely, so "standard" regularly returned a detailed-length essay. All three rungs now apply in both modes, each with a hard character cap and a `max_tokens` backstop, plus two shared constraints: no source-revealing wording (知识库 / 资料 / 检索 / 召回 / "according to your project docs"), no asking the user to paste code or promising a line-by-line check, and no invented experience or figures beyond the recalled material; and when the material is relevant, its core conclusions and key terms must appear with their numbers and definitions unchanged.
+
+A prepared answer is no longer printed verbatim above the model's text and then declared unchangeable. That combination meant a near-miss retrieval was read aloud in the user's own voice: asked "which thread pools did the 易播 project use", retrieval pulled "how many threads can a process create" (cosine 0.614, lexical overlap 0.036), and the wrong paragraph came out as fact. The hit is now reference material alongside the recalled documents, documents win on conflict, and the hit bar requires shared wording — without it, cosine must reach 0.80 (true paraphrases measure ≥0.87).
+
+Retrieval got sharper: lexical and dense channels fused with RRF (fixing costmap↔C++ map and observer↔factory collisions), alias disambiguation lifting Hit@5 to 1.0 on the evaluation set, and anaphoric follow-ups ("它", "前者", "那…呢") expanded with the previous question for search only — the prompt still shows the original wording.
+
+Building a KB is one click now. Settings → Knowledge gains **批量构建知识库…** (pick files or folders; chunk on `##` sections, numbered questions or paragraphs instead of a sliding window; keywords and aliases generated with your already-configured chat key; the produced index binds itself and the curated KB stays put) and **建立语义索引** (embed the bound KB once, offline afterwards, resumable across a crash; needs the local bge-m3 model, ~620 MB — lexical retrieval works without it).
+
+Tables render at last: markdown tables used to print their pipes into wrapped prose; they now become real tables, padded to the header width, wide ones scrolling sideways.
+
+And it is faster: text-only answers no longer take the non-streaming vision detour when 视觉回答 is on (only prompts that actually carry an image do), prefix prewarm is back, free ask's system head is byte-stable across questions so the provider prefix cache starts hitting from the second question, history is clamped by a total budget that keeps the latest turn intact, and an empty completion is retried once. The cost, stated plainly: the stable prefix gained the voice and faithfulness constraints, so every provider-side prefix cache goes cold once on upgrade — after that it only moves if you change a setting.
+
 ### Known issues and what was not tested
 
+- **The semantic index is not ready out of the box**: the first **Build semantic index** press downloads bge-m3 (~620 MB). If it cannot download or the machine cannot run ONNX, retrieval falls back to lexical only — usable, but cross-domain collisions stay. A crash mid-way resumes rather than starting over.
+- **The answer style changed and cannot be switched off separately**: 精简 and 标准 now require "explain in prose; at most 3 lines of code when unavoidable". For full snippets, pick 详细. Table rendering is a safety net only — the style directives still tell short answers not to use tables.
+- **The prepared-answer bar got stricter**: without shared wording a hit needs cosine ≥ 0.80 (measured true paraphrases sit at ≥0.87). That is what stops an adjacent-but-different answer being read out; the cost is that a rare, completely reworded paraphrase can miss, in which case the model still answers, just without your prepared text.
 - **Stealth (🕶) still shows as a solid black rectangle in some machines' full-screen shares instead of hiding the window. This release changes no stealth code.** Measured here (Windows 11 26200, Electron 41, the real v1.0.3 app): the window's `GetWindowDisplayAffinity` is `WDA_EXCLUDEFROMCAPTURE`, and both GDI BitBlt and the OS screen-capture API sampled it as *absent* across two hide→show round trips filmed at 30fps, matching the desktop baseline at the same pixel after the app was killed; the HWND is never recreated. Nothing in `v1.0.2...v1.0.3` touched the Windows stealth path. The slab covers the window's own transparent border too, and the app never paints pure black (panels are `22,26,34` / `246,248,251`), so the black is substituted on the capture side, not rendered locally. Missing evidence: which meeting client, full screen or single window, which Windows build, on the machine that sees it.
 - The **real overwrite-install acceptance** (install once, confirm the version changes and the data survives the UAC prompt) has not been run — it needs a live install on this machine. What has been verified:
   - a real `npm run dist:win` produced `latest.yml` (SHA-512 + size) and the packaged `resources/app-update.yml`, both read back; the manifest carries **no `publisherName`**, which is what "unsigned" actually means in code here — electron-updater performs no Authenticode check.

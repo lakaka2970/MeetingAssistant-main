@@ -355,8 +355,11 @@ macOS 暂无安装包，需从源码运行（系统声音需 BlackHole 虚拟音
    取消勾选 **允许手机远程控制**；只想开一部分：下面八个逐项开关。
 
 其余新增（气泡导轨、可折叠历史回答、🎚 回答风格与应答人设、◐ 面板透明度、逐文件导入进度与节摘要、
-做题模式）都不改变默认观感：**装完新版本什么都不设置时，发给模型的提示词与 v1.0.0 逐字节相同**（有测试钉住）。
-完整版本说明：[RELEASE_NOTES_v1.0.4.md](docs/user/RELEASE_NOTES_v1.0.4.md)（v1.0.4：修好被 untagged 发布打断的「检查更新」，并新增应用内下载并安装——默认关闭、两次点击、永不自动重启）。上一版：[RELEASE_NOTES_v1.0.3.md](docs/user/RELEASE_NOTES_v1.0.3.md)（Linux 原生打包发布、做题模式代码块与答后复核、新增 Kimi / 硅基流动 / 火山方舟）。
+做题模式）都不改变默认观感。**有一处例外，而且是有意的**：v1.0.4 往稳定前缀里补了口吻与忠实度约束，
+篇幅档位也多了一行格式规矩（不写标题表格、不写代码块），所以「什么都不设置时提示词与 v1.0.0 逐字节相同」
+这条**不再成立**——升级后服务商侧的前缀缓存会冷一次，之后只要你不改设置就保持稳定（测试钉住的是
+"同一版本内字节不变"，不再是"与 v1.0.0 相同"）。这也是这一版回答明显变短、变口语的原因。
+完整版本说明：[RELEASE_NOTES_v1.0.4.md](docs/user/RELEASE_NOTES_v1.0.4.md)（v1.0.4：修好被 untagged 发布打断的「检查更新」、新增应用内下载并安装——默认关闭、两次点击、永不自动重启；并重做知识库检索与回答质量——知识库此前从未真正召回）。上一版：[RELEASE_NOTES_v1.0.3.md](docs/user/RELEASE_NOTES_v1.0.3.md)（Linux 原生打包发布、做题模式代码块与答后复核、新增 Kimi / 硅基流动 / 火山方舟）。
 
 ## 📱 单屏 / 双屏
 
@@ -554,7 +557,7 @@ CI（`.github/workflows/ci.yml`）在 Windows 上自动执行：`typecheck` → 
 | [docs/windows/SETUP.md](docs/windows/SETUP.md) / [zh-CN](docs/windows/SETUP.zh-CN.md) | Windows 平台完整配置（Python / 本地 ASR） |
 | [docs/macos/SETUP.md](docs/macos/SETUP.md) | macOS 平台完整配置 |
 | [docs/linux/SETUP.md](docs/linux/SETUP.md) / [zh-CN](docs/linux/SETUP.zh-CN.md) | Linux 平台完整配置（PipeWire 环回采集、X11 后端与快捷键、XDG 开机自启） |
-| [RELEASE_NOTES_v1.0.4.md](docs/user/RELEASE_NOTES_v1.0.4.md) | **当前版本**说明：「检查更新」修复 + 应用内下载并安装（默认关、两次点击、只装 Windows 安装版）；含隐身黑块的实测边界 |
+| [RELEASE_NOTES_v1.0.4.md](docs/user/RELEASE_NOTES_v1.0.4.md) | **当前版本**说明：「检查更新」修复 + 应用内下载并安装（默认关、两次点击、只装 Windows 安装版）；知识库检索与回答质量重做（此前知识库从未真正召回）；含隐身黑块的实测边界 |
 | [RELEASE_NOTES_v1.0.3.md](docs/user/RELEASE_NOTES_v1.0.3.md) | 上一版说明：Linux 原生打包、做题模式代码块与答后复核、三家国内平台、包体与延迟实测 |
 | [RELEASE_NOTES_v1.0.2.md](docs/user/RELEASE_NOTES_v1.0.2.md) | 上一版说明：换台机器就连不上的四类修复（虚拟网卡配对地址、证书重签、系统保留端口、出站请求挂起） |
 | [RELEASE_NOTES_v1.0.1.md](docs/user/RELEASE_NOTES_v1.0.1.md) | 上一版说明：升级必读的三个默认行为变更、新增内容、已知问题 |
