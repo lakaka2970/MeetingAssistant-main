@@ -54,10 +54,24 @@ function ProseText({ text }: { text: string }) {
   );
 }
 
+/**
+ * Answer text arrives from a model (CRLF or a lone CR turns a table into
+ * overlapping lines under `white-space: pre-wrap`) and may carry markdown
+ * image syntax, which this text-only pane cannot show.
+ */
+function normalizeAnswerText(text: string): string {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '');
+}
+
 export function MathText({ text, codeLabels }: { text: string; codeLabels?: CodeBlockLabels }) {
   // a trailing bare fence mid-stream yields body: '' — drop it rather than
   // paint an empty framed block with three buttons around nothing
-  const segs = useMemo(() => splitCodeFences(text).filter((s) => s.kind !== 'code' || s.body !== ''), [text]);
+  const segs = useMemo(
+    () => splitCodeFences(normalizeAnswerText(text)).filter((s) => s.kind !== 'code' || s.body !== ''),
+    [text],
+  );
   return (
     <>
       {segs.map((seg, i) =>

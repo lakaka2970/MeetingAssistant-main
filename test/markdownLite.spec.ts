@@ -43,4 +43,29 @@ describe('renderMarkdownLite (answer-body inline markdown)', () => {
     expect(html).toContain('- 单调递增');
     expect(html).not.toContain('**');
   });
+
+  it('renders a markdown table as a real table instead of raw pipes', () => {
+    const md = [
+      '| 特性 | struct | union |',
+      '| --- | --- | --- |',
+      '| 内存分配 | 每个成员都有自己的空间 | 共享同一块内存 |',
+      '| **大小** | 所有成员之和 | 最大成员的大小 |',
+    ].join('\n');
+    const html = renderMarkdownLite(md);
+    expect(html).toContain('<table class="md-table">');
+    expect(html).toContain('<th>特性</th>');
+    expect(html).toContain('<td>每个成员都有自己的空间</td>');
+    expect(html).toContain('<b>大小</b>');
+    expect(html).not.toContain('---');
+  });
+
+  it('pads a ragged table row to the header width', () => {
+    const html = renderMarkdownLite('| a | b |\n| --- | --- |\n| 1 |');
+    expect(html).toContain('<td>1</td><td></td>');
+  });
+
+  it('leaves prose pipes and a lone divider alone', () => {
+    expect(renderMarkdownLite('a | b')).toBe('a | b');
+    expect(renderMarkdownLite('|---|')).toBe('|---|');
+  });
 });

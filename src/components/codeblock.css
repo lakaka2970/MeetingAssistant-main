@@ -108,3 +108,35 @@ html[data-theme='light'] {
 .tok-num { color: var(--code-num); }
 .tok-cmt { color: var(--code-cmt); font-style: italic; }
 .tok-pre { color: var(--code-pre); }
+
+/* ---- markdown tables in an answer body (MathText) ----
+   The pane inherits `white-space: pre-wrap` from the answer surface, which
+   would put a source line's indentation inside every cell; the table resets
+   it and owns its own borders. Wide comparison tables scroll sideways rather
+   than shrink the text. */
+.md-table-wrap {
+  overflow-x: auto;
+  margin: 4px 0;
+  max-width: 100%;
+}
+
+.md-table {
+  border-collapse: collapse;
+  white-space: normal;
+  font-size: 0.92em;
+  line-height: 1.45;
+}
+
+.md-table th,
+.md-table td {
+  border: 1px solid rgba(127, 127, 127, 0.38);
+  padding: 3px 7px;
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+}
+
+.md-table th {
+  background: rgba(127, 127, 127, 0.14);
+  font-weight: 600;
+}
