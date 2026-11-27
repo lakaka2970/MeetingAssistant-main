@@ -29,7 +29,8 @@ export interface QaPair {
   question: string;
   /** the prepared answer, verbatim (markdown intact) */
   answer: string;
-  /** 1-based line of the question marker in the source text */
+  /** 1-based line of the question marker after soft wraps are reflowed
+   *  (used for document order only, not as a citation) */
   line: number;
   /** how it was recognised: 问/Q marker, bare question line, or table row */
   via: 'marker' | 'question' | 'table';
@@ -224,6 +225,85 @@ export function extractTableQa(lines: string[]): TableScan {
   return { pairs, used };
 }
 
+// ---------- soft-wrap reflow ----------
+
+/**
+ * PDF text arrives hard-wrapped at the column edge, so a single sentence spans
+ * two visual lines: `…改用 DDS 做通` / `信层，解决了 ROS1 的哪个致命伤？`.
+ * Every rule below is line-based, so without this pass the scanner sees only
+ * the tail of the question ("信层，解决了…") and keeps the next question's first
+ * line inside the previous answer. Measured on 机器人方向八股0727.pdf: 90/90
+ * questions lost their first line, 39 of them reduced to ≤8 chars, and 81/90
+ * answers swallowed the following question's numbering.
+ *
+ * Join a line to the one above only when ALL of these hold:
+ *  - the line above is neither blank nor terminal (`。！？；：` … quotes/brackets);
+ *  - the line above is not a self-contained block (heading, table row);
+ *  - the line itself does not start a new block: heading, blockquote, bullet,
+ *    enumeration, exam option, table row, fence, rule, or a 问/答 marker.
+ * Nothing inside a fenced block is touched. A blank line still separates
+ * paragraphs, so prose written the markdown way is left alone.
+ */
+const TERMINAL = /[。！？；：!?;:…」』”"'）)】\]]$/;
+const HEADING = /^\s*#{1,6}\s/;
+/** `A.` / `b)` / `（C）` / `①` — exam options are blocks, not wrapped prose */
+const OPTION = /^\s*(?:[A-Za-zＡ-Ｚａ-ｚ][.、．)）]|[（(]\s*[A-Za-zＡ-Ｚａ-ｚ]\s*[)）]|[①-⑳])/;
+
+function startsBlock(line: string): boolean {
+  const t = line.trim();
+  if (!t) return true;
+  if (HEADING.test(t) || /^[>|]/.test(t) || /^(?:```|~~~)/.test(t)) return true;
+  if (/^[-*+•]\s/.test(t) || OPTION.test(t)) return true;
+  if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(t)) return true;
+  if (NUMBERING.test(t)) return true;
+  const body = stripDecoration(t);
+  return Q_MARKER.test(body) || A_MARKER.test(body);
+}
+
+/** a self-contained line that must never absorb the next one */
+function endsBlock(line: string): boolean {
+  const t = line.trim();
+  if (!t) return true;
+  return HEADING.test(t) || t.startsWith('|') || TERMINAL.test(t);
+}
+
+/**
+ * Wrapped CJK needs no separator; a latin word boundary does (an English wrap
+ * happens at a space, and dropping it would fuse two words).
+ */
+function joinWrapped(prev: string, next: string): string {
+  const a = prev.replace(/\s+$/, '');
+  const b = next.replace(/^\s+/, '');
+  if (!a) return b;
+  if (!b) return a;
+  const latin = /[A-Za-z0-9]$/.test(a) || /^[A-Za-z0-9]/.test(b);
+  return latin ? `${a} ${b}` : `${a}${b}`;
+}
+
+/** Put hard-wrapped sentences back together before the line scanner runs. */
+export function reflowSoftWraps(lines: string[]): string[] {
+  const out: string[] = [];
+  let inFence = false;
+  for (const line of lines) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      inFence = !inFence;
+      out.push(line);
+      continue;
+    }
+    if (inFence) {
+      out.push(line);
+      continue;
+    }
+    const prev = out.length ? out[out.length - 1] : '';
+    if (!endsBlock(prev) && !startsBlock(line)) {
+      out[out.length - 1] = joinWrapped(prev, line);
+      continue;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
 // ---------- the scanner ----------
 
 interface Open {
@@ -249,7 +329,9 @@ interface Open {
  */
 export function extractQaPairs(text: string): QaPair[] {
   const pairs: QaPair[] = [];
-  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  // reflow first: hard-wrapped PDF text would otherwise hand the scanner the
+  // tail of every question and a fragment of the next one inside the answer
+  const lines = reflowSoftWraps(text.replace(/\r\n?/g, '\n').split('\n'));
   // Q&A tables are claimed first: their rows are pairs, and the line scanner
   // must not also harvest a table row as a loose question
   const tables = extractTableQa(lines);

@@ -5,6 +5,7 @@ import {
   normalizeQuestion,
   parseQaRecord,
   questionSimilarity,
+  reflowSoftWraps,
 } from '../shared/qaPairs';
 
 const q = (text: string) => extractQaPairs(text)[0];
@@ -259,6 +260,63 @@ A2: 因为异步 I/O 能把 GPU 等待时间藏起来，吞吐更高。`);
 | 什么是幂等 | 同一请求重复执行的结果与执行一次相同，靠唯一键去重实现 |`);
     expect(pairs).toHaveLength(1);
     expect(pairs[0].question).toBe('什么是幂等');
+  });
+});
+
+describe('soft-wrap reflow (hard-wrapped PDF text)', () => {
+  it('rejoins a question that the column edge split in two', () => {
+    // 机器人方向八股0727.pdf, verbatim: every question loses its first line
+    const pairs = extractQaPairs(`1. ROS2 彻底抛弃 Master，改用 DDS 做通
+信层，解决了 ROS1 的哪个致命伤？
+ROS1 的 Master 是个中心节点，所有节点启动时都要
+向它注册，节点间通信依赖 Master 牵线搭桥。
+2. ROS2 的软件架构分哪几层？每一层负责
+什么？
+从上到下分四层：应用层、客户端库层、RMW 层、DDS 实现层，
+最下面那层才是某个厂商真正干活的通信内核。`);
+    expect(pairs).toHaveLength(2);
+    expect(pairs[0].question).toBe(
+      'ROS2 彻底抛弃 Master，改用 DDS 做通信层，解决了 ROS1 的哪个致命伤',
+    );
+    expect(pairs[0].answer).toContain('向它注册');
+    // the next question's numbering must not ride along inside the answer
+    expect(pairs[0].answer).not.toContain('2.');
+    expect(pairs[1].question).toBe('ROS2 的软件架构分哪几层？每一层负责什么');
+  });
+
+  it('keeps wrapped CJK together and restores the space a latin wrap ate', () => {
+    expect(reflowSoftWraps(['改用 DDS 做通', '信层，解决了'])).toEqual(['改用 DDS 做通信层，解决了']);
+    expect(reflowSoftWraps(['the quick', 'brown fox'])).toEqual(['the quick brown fox']);
+    expect(reflowSoftWraps(['写的是', 'rclcpp 或 rclpy'])).toEqual(['写的是 rclcpp 或 rclpy']);
+  });
+
+  it('never absorbs a structural line into the one above it', () => {
+    const structural = [
+      '## 教育经历',
+      '2015-2019 某大学 计算机科学与技术 本科',
+      '- 第一点',
+      'A. 选项一',
+      '| a | b |',
+      '```',
+      'code()',
+      '```',
+    ];
+    expect(reflowSoftWraps(structural)).toEqual(structural);
+    // a heading is complete even when it carries no terminal punctuation
+    expect(reflowSoftWraps(['### 1.线程池了解吗？参数有哪些', '核心参数是核心线程数'])).toEqual([
+      '### 1.线程池了解吗？参数有哪些',
+      '核心参数是核心线程数',
+    ]);
+    // a blank line still separates paragraphs
+    expect(reflowSoftWraps(['第一段没有句号', '', '第二段'])).toEqual(['第一段没有句号', '', '第二段']);
+  });
+
+  it('leaves a 问/答 pair alone even when the question has no punctuation', () => {
+    const pairs = extractQaPairs(`问：你平时怎么排查线上问题
+答：先看监控和日志，再复现，最后看最近的发布变更。`);
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0].question).toBe('你平时怎么排查线上问题');
+    expect(pairs[0].answer).toContain('监控和日志');
   });
 });
 
