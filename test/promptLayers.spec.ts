@@ -25,8 +25,8 @@ describe('shared/promptLayers (v1.0.1 editable layer originals)', () => {
     expect(lines[0]).toContain('提词器');
   });
 
-  it('defaults the ladder to the standard directives (no code in spoken answers)', () => {
-    expect(DEFAULT_STYLE_DIRECTIVES).toHaveLength(3);
+  it('defaults the ladder to the current tightened directive lines (no code in spoken answers)', () => {
+    expect(DEFAULT_STYLE_DIRECTIVES).toHaveLength(4);
     expect(DEFAULT_STYLE_DIRECTIVES.join('\n')).toContain('不要输出代码块');
   });
 

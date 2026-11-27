@@ -6,15 +6,17 @@ import {
 } from '../shared/answerStyle';
 
 /**
- * The two lines the teleprompter persona hardcoded before the style ladder
- * existed (electron/llm/prompts.ts PERSONA). The default ladder must reproduce
- * them byte-for-byte: the stable prefix is shared with the provider prefix
- * cache, so a fresh v1.0.1 install has to send the same bytes v1.0.0 sent.
+ * The teleprompter persona's original structure/length lines, plus the
+ * 2026-11-20 tightening: standard was producing detailed-level essays, so the
+ * ladder now carries hard caps and a format line — and, since an answer is read
+ * aloud, a no-code rule. The default ladder must stay byte-stable across calls
+ * (provider prefix cache), hence these pins.
  */
-const LEGACY_STRUCTURE_LINE = '- 第一句先给结论或直接回应，再展开 2-3 个短要点；';
-const LEGACY_LENGTH_LINE = '- 全文控制在 30-60 秒内可念完（约 150-350 字）；';
-/** nothing above 精简 may put code in a spoken answer */
-const NO_CODE_LINE = '- 不要输出代码块或伪代码，用文字讲清思路；';
+const LEGACY_STRUCTURE_LINE = '- 第一句先给结论或直接回应，再展开 1-3 个短要点，写完即停；';
+const LEGACY_LENGTH_LINE = '- 全文控制在 30-60 秒内可念完（约 150-350 字），不得超过 400 字；';
+const LEGACY_FORMAT_LINE = '- 不用多级标题、表格；不复述问题、不写结尾总结段；';
+/** 精简/标准 are spoken: code cannot be read out, three lines at most when unavoidable */
+const NO_CODE_LINE = '- 不要输出代码块或伪代码，用文字讲清思路；确需贴代码时最多 3 行；';
 
 /** read the 「约 150-350 字」 budget back out of a generated length line */
 function charBudget(line: string): [number, number] {
@@ -28,6 +30,7 @@ describe('buildStyleDirectives defaults', () => {
     expect(buildStyleDirectives(DEFAULT_RICHNESS, DEFAULT_EXPERTISE)).toEqual([
       LEGACY_STRUCTURE_LINE,
       LEGACY_LENGTH_LINE,
+      LEGACY_FORMAT_LINE,
       NO_CODE_LINE,
     ]);
   });
@@ -66,21 +69,18 @@ describe('buildStyleDirectives richness', () => {
     expect(bullets('standard')).toBeLessThan(bullets('detailed'));
   });
 
-  it('only the two structure/length lines change with expertise', () => {
+  it('the structure/length/format lines stay put across expertise', () => {
     for (const x of ['casual', 'technical'] as const) {
       const lines = buildStyleDirectives('standard', x);
-      expect(lines.slice(0, 2)).toEqual([LEGACY_STRUCTURE_LINE, LEGACY_LENGTH_LINE]);
+      expect(lines.slice(0, 3)).toEqual([LEGACY_STRUCTURE_LINE, LEGACY_LENGTH_LINE, LEGACY_FORMAT_LINE]);
+      expect(lines[3]).toBe(NO_CODE_LINE);
     }
   });
 });
 
 describe('buildStyleDirectives expertise', () => {
-  it('adds no diction line for professional', () => {
-    const professional = buildStyleDirectives('standard', 'professional');
-    const casual = buildStyleDirectives('standard', 'casual');
-    expect(professional).toHaveLength(3);
-    expect(casual.slice(0, 3)).toEqual(professional);
-    expect(casual).toHaveLength(4);
+  it('adds no diction line for professional so the default prefix stays put', () => {
+    expect(buildStyleDirectives('standard', 'professional')).toHaveLength(4);
   });
 
   it('keeps code out of 精简/标准 and allows it only when 详细', () => {
@@ -92,9 +92,10 @@ describe('buildStyleDirectives expertise', () => {
   it('adds exactly one distinct diction line for casual and technical', () => {
     const casual = buildStyleDirectives('standard', 'casual');
     const technical = buildStyleDirectives('standard', 'technical');
-    expect(casual).toHaveLength(4);
-    expect(technical).toHaveLength(4);
-    expect(casual[3]).not.toBe(technical[3]);
+    expect(casual).toHaveLength(5);
+    expect(technical).toHaveLength(5);
+    expect(casual.slice(0, 4)).toEqual(technical.slice(0, 4));
+    expect(casual[4]).not.toBe(technical[4]);
   });
 });
 

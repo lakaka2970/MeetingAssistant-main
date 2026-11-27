@@ -53,24 +53,25 @@ export type EmbedWorkerOut =
   | { type: 'embedResult'; reqId: number; vectors: string[]; ms: number }
   | { type: 'error'; reqId?: number; message: string };
 
-/**
- * Electron's utilityProcess talks over `process.parentPort` (MessageEvent
- * shape: payload under `.data`); a plain forked Node child would use
- * `process.on('message')` / `process.postMessage`. This file is forked with
- * `utilityProcess.fork`, where `process.postMessage` is undefined and
- * `process.on('message')` never fires — the worker used to sit silent until
- * the client's 90 s watchdog killed it.
- */
-interface UtilityPort {
-  postMessage: (message: unknown) => void;
-  on: (event: 'message', listener: (e: { data: EmbedWorkerIn }) => void) => void;
+// Electron utilityProcess exposes process.parentPort (MessageEvent-style).
+// process.on('message') / process.postMessage only exist under child_process
+// or worker_threads — using them here left the worker deaf to `init`, so the
+// knowledge base sat at "loading" forever with no error (same pattern as
+// asr/worker.ts).
+interface UtilPort {
+  on(ev: 'message', cb: (e: { data: unknown }) => void): void;
+  postMessage(m: unknown): void;
 }
-
-const utilPort = (process as unknown as { parentPort?: UtilityPort }).parentPort;
+const utilPort = (process as NodeJS.Process & { parentPort?: UtilPort }).parentPort;
 
 function send(msg: EmbedWorkerOut): void {
   if (utilPort) utilPort.postMessage(msg);
   else (process as unknown as { postMessage: (m: EmbedWorkerOut) => void }).postMessage(msg);
+}
+
+function onMessage(cb: (msg: EmbedWorkerIn) => void): void {
+  if (utilPort) utilPort.on('message', (e) => cb(e.data as EmbedWorkerIn));
+  else process.on('message', cb);
 }
 
 let extractor: any = null;
@@ -142,12 +143,7 @@ async function embed(reqId: number, texts: string[]): Promise<void> {
   }
 }
 
-function onParentMessage(handler: (msg: EmbedWorkerIn) => void): void {
-  if (utilPort) utilPort.on('message', (e) => handler(e.data));
-  else process.on('message', handler as (m: unknown) => void);
-}
-
-onParentMessage((msg) => {
+onMessage((msg: EmbedWorkerIn) => {
   switch (msg.type) {
     case 'init':
       load(msg).catch((e: Error) => send({ type: 'error', message: `embed init failed: ${e.message}` }));
