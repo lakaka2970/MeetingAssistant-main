@@ -19,6 +19,18 @@ import { parseQaRecord, questionSimilarity } from '../../shared/qaPairs';
 export const QA_DIRECT_MIN_COSINE = 0.55;
 export const QA_DIRECT_MIN_LEXICAL = 0.62;
 
+/**
+ * Cosine alone is not enough when the wording shares nothing: topic-adjacent
+ * but DIFFERENT questions embed at ~0.61–0.68 (measured with bge-m3 —
+ * "易播项目用了哪几个线程池" ⇄ "进程可以创建多少线程" = 0.614, lexical 0.036),
+ * which used to print a wrong prepared answer verbatim. Without lexical
+ * evidence a pair must be this close to count as the same question.
+ * True paraphrases measure ≥0.87, so this bar keeps them.
+ */
+export const QA_DIRECT_NO_OVERLAP_COSINE = 0.8;
+/** bigram Jaccard under this = "no shared wording" → the stronger bar applies */
+export const QA_DIRECT_NO_OVERLAP_LEXICAL = 0.15;
+
 export interface QaCandidate {
   /** the stored record text (`问：…\n\n答：…`) */
   text: string;
@@ -80,7 +92,9 @@ export function selectQaHits(
     const view = qaViewOf(h, query);
     if (!view) continue;
     const lexical = questionSimilarity(query, view.question);
-    if (!view.exact && h.score < QA_DIRECT_MIN_COSINE) continue;
+    const bar =
+      lexical >= QA_DIRECT_NO_OVERLAP_LEXICAL ? QA_DIRECT_MIN_COSINE : QA_DIRECT_NO_OVERLAP_COSINE;
+    if (!view.exact && h.score < bar) continue;
     scored.push({ view, lexical });
   }
   scored.sort((a, b) => {

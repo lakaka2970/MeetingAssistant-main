@@ -38,6 +38,15 @@ describe('selectQaHits — the gate before a prepared answer reaches the user', 
     expect(selectQaHits('今晚吃什么', [hit('你的缺点是什么', '过于追求细节', 0.4)])).toEqual([]);
   });
 
+  it('needs a much stronger cosine when the wording shares nothing', () => {
+    // measured false positive with bge-m3: cosine 0.614, lexical 0.036 — a
+    // thread-pool question used to print a process-thread-limit pair verbatim
+    const pair = '进程可以创建多少线程，与什么有关';
+    expect(selectQaHits('易播项目用了哪几个线程池、各自作用', [hit(pair, '答', 0.614)])).toEqual([]);
+    // the same pair, but close enough that it really is the same question
+    expect(selectQaHits('易播项目用了哪几个线程池、各自作用', [hit(pair, '答', 0.82)])).toHaveLength(1);
+  });
+
   it('accepts a literally repeated question even when the embedding drifts', () => {
     const out = selectQaHits('你的缺点是什么？', [hit('你的缺点是什么', '过于追求细节', 0.31)]);
     expect(out).toHaveLength(1);
