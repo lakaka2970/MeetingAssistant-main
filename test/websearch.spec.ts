@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   formatWebLines,
+  startWebSearch,
   webSearch,
   webSources,
   DEFAULT_SEARCH_TIMEOUT_MS,
@@ -23,6 +24,88 @@ function mockFetch(body: unknown, init: { ok?: boolean; status?: number; statusT
 }
 
 const json = (body: unknown) => body;
+
+describe('search privacy at the provider boundary', () => {
+  const restricted = { enabled: true, publicTopicsOnly: true };
+  const interview = (question: string) => ({ kind: 'interview' as const, question });
+
+  it.each(['tavily', 'brave', 'serpapi'] as const)('sends only canonical topics to %s', async (providerId) => {
+    const { fn, calls } = mockFetch({});
+    const config = { ...restricted, providerId };
+    const deps = { fetchFn: fn as typeof fetch };
+    await startWebSearch(config, 'key', interview('请问 ＴＣＰ 和 udp 有什么区别？'), deps);
+    await startWebSearch(config, 'key', interview('What is a HASH table?'), deps);
+    await startWebSearch(config, 'key', {
+      kind: 'exam', subMode: 'technical', question: '什么是卡尔曼滤波？', stem: 'unused stem',
+    }, deps);
+    expect(calls.map(({ url, init }) =>
+      init.body ? JSON.parse(String(init.body)).query : new URL(url).searchParams.get('q'),
+    )).toEqual(['TCP vs UDP', 'hash table', '卡尔曼滤波']);
+  });
+
+  it('keeps mixed content out even when it looks like a supported comparison', async () => {
+    const { fn, calls } = mockFetch({});
+    const deps = { fetchFn: fn as typeof fetch };
+    const question = 'What is the difference between TCP and UDP?';
+    for (let i = 0; i <= question.length; i++) {
+      const mixed = question.slice(0, i) + 'user@example.com' + question.slice(i);
+      expect(startWebSearch(restricted, 'key', interview(mixed), deps)).toBeUndefined();
+    }
+    expect(fn).not.toHaveBeenCalled();
+    await startWebSearch({ ...restricted, providerId: 'tavily' }, 'key', interview(question), deps);
+    expect(JSON.parse(String(calls[0].init.body)).query).toBe('TCP vs UDP');
+  });
+
+  it.each([
+    '介绍一下你的项目经历', '你的项目为什么用了 Redis？', 'Explain my work with SQL',
+    '什么是 TCP？我的电话是 555-0100', 'What is TCP? user@example.com',
+    'What is TCP?\nExplain Redis', 'Compare SQL and my internal database',
+    'Explain a confidential project', 'What is an unsupported term?', 'How about mine?',
+    'Explain TCP\u200b', 'What is constructor?', 'What is __proto__?', '',
+  ])('skips the request entirely for %j', (question) => {
+    const { fn } = mockFetch({});
+    expect(startWebSearch(restricted, 'key', interview(question), { fetchFn: fn as typeof fetch })).toBeUndefined();
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('checks the full input before skill stripping, stem extraction and length limits', () => {
+    const { fn } = mockFetch({});
+    const search = (input: Parameters<typeof startWebSearch>[2]) =>
+      startWebSearch(restricted, 'key', input, { fetchFn: fn as typeof fetch });
+    const stem = 'Explain Redis';
+    expect(search({ ...interview(stem), originalQuestion: '/private ' + stem })).toBeUndefined();
+    expect(search({
+      kind: 'exam', subMode: 'technical', stem, question: stem.padEnd(120) + ' for my employer',
+    })).toBeUndefined();
+    expect(search({ kind: 'exam', subMode: 'personality', stem, question: stem })).toBeUndefined();
+    expect(search({ kind: 'persona', role: 'Engineer', company: 'Example' })).toBeUndefined();
+    expect(search(interview(stem.padEnd(161)))).toBeUndefined();
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('requires opt-in and a nonempty key, even for public questions', () => {
+    const { fn } = mockFetch({});
+    const deps = { fetchFn: fn as typeof fetch };
+    const q = interview('Compare TCP and UDP');
+    expect(startWebSearch({}, 'key', q, deps)).toBeUndefined();
+    expect(startWebSearch({ ...restricted, enabled: false }, 'key', q, deps)).toBeUndefined();
+    expect(startWebSearch(restricted, ' ', q, deps)).toBeUndefined();
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('preserves the three existing queries for enabled profiles without a privacy flag', async () => {
+    const { fn, calls } = mockFetch({});
+    const deps = { fetchFn: fn as typeof fetch };
+    const config = { enabled: true, providerId: 'tavily' as const };
+    const stem = 'x'.repeat(130);
+    await startWebSearch(config, 'key', interview('custom question'), deps);
+    await startWebSearch(config, 'key', { kind: 'exam', question: 'full', stem, subMode: 'open' }, deps);
+    await startWebSearch(config, 'key', { kind: 'persona', role: 'Engineer', company: 'Example' }, deps);
+    expect(calls.map((c) => JSON.parse(String(c.init.body)).query)).toEqual([
+      'custom question', stem.slice(0, 120), 'Engineer Example 性格测评 考察 特质 要求',
+    ]);
+  });
+});
 
 describe('webSearch — tavily', () => {
   it('POSTs the query with a bearer key and maps results', async () => {

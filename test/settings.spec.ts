@@ -102,6 +102,26 @@ describe('SettingsStore', () => {
     expect(new SettingsStore(file, fakeCipher).getPublic().update.autoUpdate).toBe(false);
   });
 
+  it('keeps search opt-in and round-trips public-only mode across unrelated edits', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    expect(s.getPublic().webSearch.enabled).toBe(false);
+    s.applyPatch({ webSearch: { enabled: true, publicTopicsOnly: true } });
+    s.applyPatch({ webSearch: { maxResults: 2 } });
+    expect(new SettingsStore(file, fakeCipher).getPublic().webSearch).toMatchObject({
+      enabled: true, publicTopicsOnly: true, maxResults: 2,
+    });
+  });
+
+  it('preserves legacy search settings and disables malformed modes', () => {
+    const read = (webSearch: unknown) => {
+      writeFileSync(file, JSON.stringify({ version: 2, webSearch }), 'utf8');
+      return new SettingsStore(file, fakeCipher).getPublic().webSearch;
+    };
+    expect(read({ enabled: true })).toMatchObject({ enabled: true, publicTopicsOnly: false });
+    expect(read({ enabled: 'false' }).enabled).toBe(false);
+    expect(read({ enabled: true, publicTopicsOnly: 'false' }).enabled).toBe(false);
+  });
+
   it('clamps webSearch.maxResults in the public view', () => {
     // settings.json is user-editable; the renderer echo must not show 999
     // or NaN, matching how the companion port is clamped at the same line

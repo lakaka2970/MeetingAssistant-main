@@ -543,6 +543,7 @@ export function ExamApp() {
               <div className="exam-row" style={{ marginTop: 4 }}>
                 <button
                   className="btn btn-sm"
+                  title={t.personaResearchTitle}
                   onClick={() =>
                     void window.mcExam.researchPersona(persona?.role ?? settings?.llm.model ?? '', persona?.company ?? '').then((p) => {
                       if (p) void window.mcExam.getSettings().then(setSettings);
