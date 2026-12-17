@@ -54,7 +54,7 @@ export type EmbedWorkerOut =
   | { type: 'error'; reqId?: number; message: string };
 
 function send(msg: EmbedWorkerOut): void {
-  (process as unknown as { postMessage: (m: EmbedWorkerOut) => void }).postMessage(msg);
+  process.parentPort.postMessage(msg);
 }
 
 let extractor: any = null;
@@ -126,7 +126,7 @@ async function embed(reqId: number, texts: string[]): Promise<void> {
   }
 }
 
-process.on('message', (msg: EmbedWorkerIn) => {
+process.parentPort.on('message', ({ data: msg }: { data: EmbedWorkerIn }) => {
   switch (msg.type) {
     case 'init':
       load(msg).catch((e: Error) => send({ type: 'error', message: `embed init failed: ${e.message}` }));
