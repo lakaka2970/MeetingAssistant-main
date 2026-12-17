@@ -423,6 +423,8 @@ export interface SettingsFile {
    */
   webSearch: {
     enabled?: boolean;
+    /** Only send canonical public topics, never arbitrary question text. */
+    publicTopicsOnly?: boolean;
     providerId?: SearchProviderId;
     /** encrypted-at-rest (safeStorage, base64); never exposed raw to renderer */
     apiKeyEnc?: string;
@@ -668,6 +670,7 @@ export interface PublicSettings {
   /** web-search fallback — public view (key metadata only, never the key) */
   webSearch: {
     enabled: boolean;
+    publicTopicsOnly: boolean;
     providerId: SearchProviderId;
     apiKeySet: boolean;
     apiKeyHint?: string;
@@ -798,6 +801,7 @@ export interface SettingsPatch {
   };
   webSearch?: {
     enabled?: boolean;
+    publicTopicsOnly?: boolean;
     providerId?: SearchProviderId;
     /** plaintext key in transit only; '' clears it */
     apiKey?: string;

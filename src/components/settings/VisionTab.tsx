@@ -64,11 +64,13 @@ export function VisionTab({ d }: { d: SettingsDraft }) {
       <div className="settings-row">
         <label>{t.settings.webSearchEnabled}</label>
         <select
-          value={d.wsEnabled ? 'on' : 'off'}
-          onChange={(e) => d.setWsEnabled(e.target.value === 'on')}
+          aria-label={t.settings.webSearchEnabled}
+          value={d.wsMode}
+          onChange={(e) => d.setWsMode(e.target.value as typeof d.wsMode)}
         >
           <option value="off">{t.settings.autoLaunchOff}</option>
-          <option value="on">{t.settings.autoLaunchOn}</option>
+          <option value="public">{t.settings.webSearchPublic}</option>
+          <option value="standard">{t.settings.webSearchStandard}</option>
         </select>
         <span className="settings-inline-hint">{t.settings.webSearchEnabledHint}</span>
       </div>
@@ -150,7 +152,7 @@ export function VisionTab({ d }: { d: SettingsDraft }) {
             : SEARCH_PROVIDERS[d.wsProvider].billingEn}
         </span>
       </div>
-      {d.wsEnabled && !d.live.webSearch?.apiKeySet && !d.wsKey.value.trim() && (
+      {d.wsMode !== 'off' && !d.live.webSearch?.apiKeySet && !d.wsKey.value.trim() && (
         <div className="settings-warn">{t.settings.webSearchNoKeyWarn}</div>
       )}
       <div className="settings-row">

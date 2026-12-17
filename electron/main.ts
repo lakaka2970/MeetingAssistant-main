@@ -54,9 +54,8 @@ import { NativeAudioCapture } from './audio/nativeCapture';
 import { applyLinuxAutostart, linuxAutostartEnabled } from './autostartLinux';
 import { LinuxLoopbackCapture, listLinuxLoopbackSinks, pickLoopbackSink } from './audio/linuxLoopback';
 import { decideRoute, isOcrConfigured, ocrDataUrl } from './vision/ocrPrefilter';
-import { formatWebLines, webSearch, webSources, type WebSearchOutcome } from './websearch';
+import { formatWebLines, startWebSearch, webSources, type WebSearchOutcome } from './websearch';
 import { supplementMessages, isNoSupplement } from '../shared/webSupplement';
-import { DEFAULT_SEARCH_PROVIDER } from '../shared/searchProviders';
 import { ExamBanks } from './exam/banks';
 import { CompanionBridge, type CompanionSettings } from './companion/bridge';
 import type { ControlCommand } from './companion/control';
@@ -2353,15 +2352,12 @@ function bootstrap(): void {
           webFallback: !!settings.data.exam?.webFallback,
           webConfigured: !!(ws?.enabled && webApiKey),
         });
-        if (webDec.run) {
+        const search = webDec.run
+          ? startWebSearch(ws, webApiKey, { kind: 'exam', question, stem: asked, subMode })
+          : undefined;
+        if (search) {
           send({ requestId: payload.requestId, kind: 'stage', stage: 'searching-web' });
-          const w = await webSearch({
-            provider: ws!.providerId ?? DEFAULT_SEARCH_PROVIDER,
-            apiKey: webApiKey!,
-            query: asked.slice(0, 120),
-            maxResults: ws!.maxResults,
-            timeoutMs: ws!.timeoutMs,
-          });
+          const w = await search;
           ms.web = w.ms;
           if (w.hits.length) {
             webLines = formatWebLines(w.hits);
@@ -2697,17 +2693,8 @@ function bootstrap(): void {
         console.warn('[exam-persona] no LLM key');
         return null;
       }
-      let webLines: string[] = [];
-      if (ws?.enabled && apiKey) {
-        const q = [role, p?.company, '性格测评 考察 特质 要求'].filter(Boolean).join(' ');
-        const w = await webSearch({
-          provider: ws.providerId ?? DEFAULT_SEARCH_PROVIDER,
-          apiKey,
-          query: q,
-          maxResults: ws.maxResults,
-        });
-        webLines = formatWebLines(w.hits);
-      }
+      const search = startWebSearch(ws, apiKey, { kind: 'persona', role, company: p?.company });
+      const webLines = search ? formatWebLines((await search).hits) : [];
       try {
         const r = await chatOnce(
           llmCfg,
@@ -3096,16 +3083,12 @@ function bootstrap(): void {
           // ③ 先答后补: NEVER awaited here; the answer starts on the model's
           // own knowledge and whatever the search returns is appended after
           // the stream completes. Too-short utterances still never leave.
-          const ws = settings.data.webSearch;
-          const apiKey = settings.getWebSearchApiKey();
-          if (ws?.enabled && apiKey && !isTranslate) {
-            webPromise = webSearch({
-              provider: ws.providerId ?? DEFAULT_SEARCH_PROVIDER,
-              apiKey,
-              query: q,
-              maxResults: ws.maxResults,
-              timeoutMs: ws.timeoutMs,
-            });
+          webPromise = startWebSearch(settings.data.webSearch, settings.getWebSearchApiKey(), {
+            kind: 'interview',
+            question: q,
+            originalQuestion: payload.mode === 'free' ? payload.freeQuestion : undefined,
+          });
+          if (webPromise) {
             webQuestion = q;
             sendEv({ requestId: payload.requestId, kind: 'web-pending' });
           }

@@ -12,7 +12,12 @@
  * `fetchFn` is injected so the response mapping is unit-testable without
  * network access.
  */
+import type { ExamSubMode } from '../shared/bankStore';
+import type { SettingsFile } from '../shared/protocol';
+import { publicSearchQuery } from './publicSearch';
 import {
+  DEFAULT_SEARCH_PROVIDER,
+  webSearchMode,
   DEFAULT_SEARCH_MAX_RESULTS,
   DEFAULT_SEARCH_TIMEOUT_MS,
   type SearchProviderId,
@@ -51,6 +56,48 @@ export interface WebSearchRequest {
 
 export interface WebSearchDeps {
   fetchFn?: typeof globalThis.fetch;
+}
+
+type SearchInput =
+  | { kind: 'interview'; question: string; originalQuestion?: string }
+  | { kind: 'exam'; question: string; stem: string; subMode: ExamSubMode }
+  | { kind: 'persona'; role: string; company?: string };
+
+/**
+ * Single entry point for the app. A skipped search returns no promise, so
+ * callers never announce a pending supplement or start a network timer.
+ */
+export function startWebSearch(
+  settings: SettingsFile['webSearch'],
+  apiKey: string | undefined,
+  input: SearchInput,
+  deps: WebSearchDeps = {},
+): Promise<WebSearchOutcome> | undefined {
+  const mode = webSearchMode(settings);
+  if (mode === 'off' || !apiKey?.trim()) return;
+
+  let query: string | undefined;
+  if (mode === 'public') {
+    if (input.kind === 'persona' || (input.kind === 'exam' && input.subMode === 'personality')) return;
+    // Check the whole question before stripping a skill trigger or extracting a stem.
+    const full = input.kind === 'interview' ? input.originalQuestion ?? input.question : input.question;
+    query = publicSearchQuery(full);
+  } else if (input.kind === 'persona') {
+    query = [input.role, input.company, '性格测评 考察 特质 要求'].filter(Boolean).join(' ');
+  } else {
+    query = input.kind === 'exam' ? input.stem.slice(0, 120) : input.question;
+  }
+  if (!query?.trim()) return;
+  return webSearch(
+    {
+      provider: settings.providerId ?? DEFAULT_SEARCH_PROVIDER,
+      apiKey,
+      query,
+      maxResults: settings.maxResults,
+      timeoutMs: input.kind === 'persona' ? undefined : settings.timeoutMs,
+    },
+    deps,
+  );
 }
 
 type Json = Record<string, unknown>;

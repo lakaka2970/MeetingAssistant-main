@@ -145,7 +145,9 @@ your meeting — it just listens to your system audio. 中文文档为主，Engl
 3. **导入过程看得见**：按文件实时上报进度（`导入中 12/37…`），每个文件一行结果——**已入库 / 未变化 / 已跳过 / 失败**，原因写明白：`格式不支持`、`抽不出文字（扫描版/图片型）`、`解析失败`（悬停看原始错误）、`索引未就绪，未写入`、`文件超过 50 MB，未读取`（超过上限的文件只按 stat 判断，一个字节都不读）。**重复导入内容没变的文件直接跳过**（先比 mtime+大小，再比正文哈希），不解析、不重新嵌入、不动索引。
 4. **导入后自动做本地节摘要**：每份入库文档切成节（PPTX 按幻灯片、带标题的按标题层级、其余按长度分组），每节存一条**抽取式**短摘要进索引——用来回答"这套方案的评测方法是什么"这类**跨节、文档级**问题（300 字的语块永远匹配不到它们）。每篇最多 40 节、单次检索最多带 2 条摘要，避免摘要挤掉原文；**全在本机完成、不调用模型、零费用**。PPTX 的**演讲备注与表格**同样会被抽取，写在备注里的答案能被检索到。
 5. **准备答案优先亮出**：资料或笔记里写成 `问：… 答：…` / `Q: … A: …` / `【问题】…【回答】…` 的段落会被自动识别成问答对、按「问题」建索引。面试官的问题命中时，提词卡**先原样显示你准备的答案**（本地检索，几十毫秒），再由 AI 在其基础上充实成可以直接念的完整回答——这条路径完全离线、不花一次网络请求。
-6. **联网兜底**：只有本地知识库毫无命中时，才会把问题发给你配置的搜索引擎（设置 → 视觉与搜索 → 网络检索兜底：Tavily / Brave / SerpAPI，各自带免费额度，默认关闭）。一次检索最多等 **2.5 秒**，超时即放弃、绝不影响出词；检索结果作为回答依据并附上来源。
+6. **联网兜底**默认关闭。面试问答在本地知识库未命中时，可按所选模式调用配置的搜索引擎（设置 → 视觉与搜索 → 网络检索兜底，支持 Tavily / Brave / SerpAPI）。一次检索默认最多等 **2.5 秒**，超时即放弃。检索结果作为回答依据并附上来源。
+   - **隐私优先**只支持[内置公开术语](electron/publicSearch.ts)的定义和对比。整道题必须匹配，例如“什么是哈希表？”只发送 `哈希表`，“TCP 和 UDP 有什么区别？”只发送 `TCP vs UDP`。带个人经历的提问、未识别的表述、性格测评和岗位画像均跳过搜索，仍可由模型回答。
+   - **标准**保留已有用户开启搜索时的行为，可能发送原问题、题干或岗位和公司名。搜索服务商能看到发出的查询。两种模式都不改变语音转写、图像识别或模型请求的设置。
 7. 想先看看某个目录能被识别出多少条准备答案：`npm run qa:inventory -- <目录>`（干跑，不调模型）。
 
 ### 4. 做题模式（在线测评 / 笔试）
@@ -653,6 +655,12 @@ awake** → **▶ Start**; the phone's **控制** bar then drives transcript, au
 - **Resume/JD**: **📄Resume / 📋JD** on the prompt card import `.md/.txt/.docx/.pdf/.pptx`, parsed and
   indexed locally. `Q:/A:` blocks surface your prepared answer verbatim before the AI enriches it;
   web search (Tavily/Brave/SerpAPI, off by default, 2.5 s cap) only fires when the local KB misses.
+- **Search mode** in Vision & Search controls search providers only. Transcription, vision and model
+  requests are separate. **Privacy first** requires a complete definition or comparison question
+  about [built-in topics](electron/publicSearch.ts). “What is a hash table?” sends only `hash table`.
+  Mixed or unsupported questions, personality tests and employer research skip search. The model
+  can still answer. **Standard** preserves existing enabled profiles and can send original questions,
+  exam stems or role and company names. The provider sees the resulting query in either mode.
 - **Knowledge documents**: Settings → Knowledge → **Import files…** (multi-select) or **Import folder…**
   — per-file progress and a per-file verdict with the reason when something did not go in; unchanged
   files are skipped by content hash, and each document's section summaries are produced locally.

@@ -36,6 +36,7 @@ import {
   DEFAULT_SEARCH_MAX_RESULTS,
   DEFAULT_SEARCH_PROVIDER,
   type SearchProviderId,
+  webSearchMode,
 } from '../../../shared/searchProviders';
 import type { ThinkingLevel } from '../../../shared/thinking';
 import { listMics } from '../../audio/micCapture';
@@ -231,7 +232,7 @@ export function useSettingsDraft(
   const [routeFallback, setRouteFallback] = useState(settings.llm.routing.fallbackChain[0] ?? '');
   // web-search fallback (knowledge-base miss): off until a key is stored
   const wsKey = useKeySlot();
-  const [wsEnabled, setWsEnabled] = useState(!!settings.webSearch?.enabled);
+  const [wsMode, setWsMode] = useState(webSearchMode(settings.webSearch));
   const [wsProvider, setWsProvider] = useState<SearchProviderId>(
     settings.webSearch?.providerId ?? DEFAULT_SEARCH_PROVIDER,
   );
@@ -502,7 +503,8 @@ export function useSettingsDraft(
           captureBackend,
         },
         webSearch: {
-          enabled: wsEnabled,
+          enabled: wsMode !== 'off',
+          publicTopicsOnly: wsMode === 'public',
           providerId: wsProvider,
           maxResults: wsMax,
           ...(wsApiKey !== undefined ? { apiKey: wsApiKey } : {}),
@@ -857,8 +859,8 @@ export function useSettingsDraft(
     setRouteQuality,
     routeFallback,
     setRouteFallback,
-    wsEnabled,
-    setWsEnabled,
+    wsMode,
+    setWsMode,
     wsProvider,
     setWsProvider,
     wsMax,

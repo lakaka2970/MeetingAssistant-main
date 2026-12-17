@@ -39,6 +39,7 @@ import {
   DEFAULT_SEARCH_MAX_RESULTS,
   DEFAULT_SEARCH_PROVIDER,
   DEFAULT_SEARCH_TIMEOUT_MS,
+  webSearchMode,
 } from '../shared/searchProviders';
 
 export interface SecretCipher {
@@ -166,10 +167,10 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       // empty = no pre-chunked knowledge base bound
       kbIndex: '',
     },
-    // web search stays OFF: it is the knowledge-base-miss fallback, needs a key
-    // the user must supply, and is the one answer path that leaves the machine
+    // Search is opt-in and requires a provider key.
     webSearch: {
       enabled: false,
+      publicTopicsOnly: false,
       providerId: DEFAULT_SEARCH_PROVIDER,
       maxResults: DEFAULT_SEARCH_MAX_RESULTS,
       timeoutMs: DEFAULT_SEARCH_TIMEOUT_MS,
@@ -742,6 +743,7 @@ export class SettingsStore {
 
   getPublic(): PublicSettings {
     const d = this.data;
+    const searchMode = webSearchMode(d.webSearch);
     return {
       version: 2,
       // the renderer must be able to warn before it hands over a plaintext key
@@ -864,7 +866,8 @@ export class SettingsStore {
         kbIndex: d.rag?.kbIndex ?? '',
       },
       webSearch: {
-        enabled: !!d.webSearch?.enabled,
+        enabled: searchMode !== 'off',
+        publicTopicsOnly: searchMode === 'public',
         providerId: d.webSearch?.providerId ?? DEFAULT_SEARCH_PROVIDER,
         apiKeySet: !!d.webSearch?.apiKeyEnc,
         apiKeyHint: d.webSearch?.apiKeyHint,

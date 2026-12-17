@@ -10,6 +10,15 @@
 
 export type SearchProviderId = 'tavily' | 'brave' | 'serpapi';
 
+export type WebSearchMode = 'off' | 'public' | 'standard';
+
+/** Keep existing enabled profiles in standard mode. Fail closed on malformed settings. */
+export function webSearchMode(ws?: { enabled?: boolean; publicTopicsOnly?: boolean }): WebSearchMode {
+  if (ws?.enabled !== true) return 'off';
+  if (ws.publicTopicsOnly === undefined || ws.publicTopicsOnly === false) return 'standard';
+  return ws.publicTopicsOnly === true ? 'public' : 'off';
+}
+
 export interface SearchProviderInfo {
   id: SearchProviderId;
   name: string;
