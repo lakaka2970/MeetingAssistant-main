@@ -669,7 +669,13 @@ local-tuning/
 - `RetrieveResult` 新增 `tier: TierPlan`；`hits[].cosine` 保留**未取整**的原始 cosine（取整会让 0.5499 越过 0.55 的门槛）。`toHitView` 的 `score` 取整规则没动。
 - 分档在 `RagService.planTier` 里算，输入是**融合前**的两个通道原始分；`none` 档直接返回空 `hits`，因此 web 兜底仍只在「真的没有可注入内容」时触发。
 - 措辞：`formatRagContext` 新增第三参 `{wording, budgetChars}`；`buildAnswerMessages` 的 `ask` 三分支按 `advisory` 分叉，弱相关不再出现「以资料为准」。`rag.tieredInjection = false` 时 `planRagTier` 恒返回 `strong/2000/authoritative`，与改前逐字节一致（有测试钉住）。
-- **阈值未校准。** 0.55 / 0.35 / 0.30 是初值，`npm run kb:eval` 尚未在本机跑过（本机 `kbIndex` 为空）。日志已按方案输出 `[rag] tier=… cos=… lex=… kb=… dense=…`，观察一周再定默认。
+- **`tStrong` 改为 0.70，未沿用方案初值 0.55。** 0.55 是备答门槛，而方案 §3.2 记录的实测反例 cosine 正是
+  0.614 —— 用 0.55 等于让这条反例继续被当作事实注入。以它为锚点定 0.70。
+- **`questionOverlap` 改为「最长连续匹配段（≥3 字）」。** 逐 bigram 覆盖率在同一条反例上对普通段落
+  测出 0.78，单靠词法即可越过 `tLexical`。另：弱档在一行超过预算时改为截断而非返回空块（空块会让
+  web 兜底被误判为「已有资料」而不触发）。
+- **仍需校准。** 0.35 / 0.30 无实测支撑，`npm run kb:eval` 尚未在本机跑过（本机 `kbIndex` 为空）。
+  日志已按方案输出 `[rag] tier=… cos=… lex=… kb=… dense=…`，观察一周再定默认。
 
 ### P0-1 — 投机作答默认开
 
