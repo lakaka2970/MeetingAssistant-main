@@ -19,6 +19,7 @@
  *
  * Usage (cloud, same env as `npm run smoke:asr:realtime`):
  *   MC_RT_URL=wss://… MC_RT_KEY=… node tools/latency-asr-win.mjs --passes 5
+ *   … --stream-mode persistent   (P0-2 A/B; default per-utterance)
  * Local sidecar (start it first; model may be either one):
  *   node tools/latency-asr-win.mjs --backend local --passes 5
  * Both, and write an A/B record:
@@ -114,6 +115,21 @@ function resolveBackend() {
 
 const backend = resolveBackend();
 
+/**
+ * P0-2: which streaming lifecycle to drive. Explicit flag > this machine's
+ * saved setting > the safe default. Same parsing rule as the app: anything
+ * other than the exact `persistent` string is the status-quo `per-utterance`.
+ */
+function resolveStreamMode() {
+  const s = appSettings();
+  const raw = (arg('stream-mode', '') || s?.asr?.streamMode || 'per-utterance').trim();
+  if (raw !== 'per-utterance' && raw !== 'persistent') {
+    fail(`unknown --stream-mode ${raw} (per-utterance | persistent)`);
+  }
+  return raw;
+}
+const STREAM_MODE = resolveStreamMode();
+
 // ---------- wav -> float32 (16 kHz mono 16-bit, or nothing) ----------
 
 function loadWav(path) {
@@ -193,6 +209,7 @@ worker.postMessage({
   ep: ['cpu'],
   language: LANGUAGE,
   cloud: backend.cloud,
+  streamMode: STREAM_MODE,
 });
 
 for (let waited = 0; !ready && !fatal; waited += 50) {
@@ -228,7 +245,7 @@ async function play(pass) {
   return out.segments;
 }
 
-console.log(`latency-asr-win: ${backend.label}`);
+console.log(`latency-asr-win: ${backend.label} (streamMode=${STREAM_MODE})`);
 console.log(`clip: ${WAV} (${(clip.length / 16000).toFixed(2)} s), passes: ${PASSES}, gap: ${GAP_MS} ms\n`);
 
 for (let i = 1; i <= PASSES; i++) {
@@ -268,6 +285,7 @@ const summary = {
   at: new Date().toISOString(),
   platform: `${process.platform} ${process.arch}`,
   backend: backend.label,
+  streamMode: STREAM_MODE,
   cloud: {
     baseUrl: backend.cloud.baseUrl.replace(/[?].*$/, ''),
     model: backend.cloud.model,

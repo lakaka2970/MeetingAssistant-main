@@ -40,7 +40,24 @@ export interface GlossaryPayload {
 export interface StreamSessionOptions {
   language?: 'auto' | string;
   glossary?: GlossaryPayload;
+  /**
+   * P0-2: 'per-utterance' (default) closes the session when the local VAD ends
+   * a line; 'persistent' keeps it open and lets the SERVICE endpoint sentences.
+   * Persistent is an A/B knob only — see the guide §5.2 for why it is off.
+   */
+  streamMode?: 'per-utterance' | 'persistent';
 }
+
+/**
+ * Service-side endpointing parameters for P0-2 persistent mode.
+ *
+ * fun-asr's own default is 1300 ms; a persistent sentence would then be SLOWER
+ * than the local 300 ms hangover it replaces. 800 ms is inside the documented
+ * 200–6000 ms range and matches paraformer's default. `heartbeat` keeps the
+ * connection alive through silence; `multi_threshold_mode_enabled` stops the
+ * service VAD from chopping a long sentence into pieces.
+ */
+export const PERSISTENT_MAX_SENTENCE_SILENCE_MS = 800;
 
 /** float32 [-1,1] -> 16-bit little-endian PCM (the wire format). */
 export function f32ToPcm16(pcm: Float32Array): Buffer {
@@ -118,6 +135,15 @@ export function buildRunTaskPayload(
         sample_rate: 16000,
         ...(hints ? { language_hints: hints } : {}),
         ...(hotwords ? { hotwords } : {}),
+        // P0-2: only in persistent mode — these configure service-side
+        // sentence endpointing, which per-utterance deliberately bypasses
+        ...(opts.streamMode === 'persistent'
+          ? {
+              max_sentence_silence: PERSISTENT_MAX_SENTENCE_SILENCE_MS,
+              heartbeat: true,
+              multi_threshold_mode_enabled: true,
+            }
+          : {}),
       },
       input: context ? { context } : {},
     },

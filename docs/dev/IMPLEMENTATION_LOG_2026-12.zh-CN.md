@@ -220,8 +220,42 @@ settings.json：迁移一次并写回标记、重启后尊重显式关闭、已�
 | 项 | 结果 |
 | --- | --- |
 | `npm run typecheck` | 通过（两个 tsconfig） |
-| `npm test` | **103 文件 / 1388 用例全绿**（基线 1299） |
+| `npm test` | **104 文件 / 1399 用例全绿**（基线 1299） |
 | `npm run build` | 通过 |
 | `npm run latency:local` | `LATENCY_OK`（首字 p50 1 ms，p95 ≤ 50 ms 预算） |
 | `MC_PYTHON=python npm run test:python` | 11 项 OK |
-| 分阶段 | M0 / KB-1 / P0-1 / P1-1 四个提交，每个都单独通过 typecheck + 全量测试 |
+| 分阶段 | M0 / KB-1 / P0-1 / P1-1 / P0-2 每个都单独通过 typecheck + 全量测试 |
+
+
+---
+
+## 10. M4 · P0-2 流式长连接开关（默认不动）
+
+方案 §5 的结论是「改成服务端断句有可能把已修好的 872–882 ms 退回去，因此默认关闭，只做开关 + A/B」。
+本轮实现的是**开关**与两道安全护栏，**没有**改默认值，也**没有**跑 A/B（需要 `MC_RT_KEY`）：
+
+- `electron/asr/streamPolicy.ts`：`closesSessionOnVadSegment(mode)`，把「VAD 的 segment 事件是否关闭
+  会话」变成可单测的纯函数；worker 的 `persistent` 分支据此跳过 `closeStream`。
+- `electron/asr/streamClock.ts`：把 `StreamClock`、`recordPushedAudio`、`captureWallAt` 从 worker 抽成
+  纯模块，并给锚点加了 **60 秒窗口**。这是方案 §5.4-2 点名的隐患：每句重连时会话只有几秒，锚点数
+  有界；长连接下会无限增长（2 小时 = 72 000 个锚点，且查找是线性扫描）。有测试钉住「2 小时 100 ms
+  帧后锚点数 ≤ 602 且能解析刚结束的句子」。
+- `run-task`：**仅** `streamMode === 'persistent'` 时追加 `max_sentence_silence: 800`、`heartbeat: true`、
+  `multi_threshold_mode_enabled: true`。`per-utterance` 的帧与改前逐字节一致（测试断言 exact object）。
+- 设置项 `asr.streamMode` 默认 `per-utterance`，非法值（含大小写不同的 `PERSISTENT`）回落到默认；
+  UI 在 设置 → 语音识别 →「流式会话方式」；改动触发 ASR 引擎重建。
+
+**A/B 工具已就绪**：`tools/latency-asr-win.mjs` 新增 `--stream-mode per-utterance|persistent`
+（缺省取本机 settings 的 `asr.streamMode`，再缺省 `per-utterance`），写入 worker init 并记录在输出
+JSON 的 `streamMode` 字段。测试用本地 mock 抓 run-task 帧，确认两种模式的参数形状都正确（`persistent`
+带 `max_sentence_silence`/`heartbeat`/`multi_threshold_mode_enabled`，`per-utterance` 不带）。
+
+```
+MC_RT_URL=… MC_RT_KEY=… node tools/latency-asr-win.mjs --passes 5 --stream-mode per-utterance --out ab/per.json
+MC_RT_URL=… MC_RT_KEY=… node tools/latency-asr-win.mjs --passes 5 --stream-mode persistent   --out ab/persistent.json
+```
+
+**未做的部分（必须等实测）**：
+
+- 上面的 5 连播 A/B 还没有真实 Key 可跑。
+- 判据：只有 persistent 的 e2e 明显更好、且没有把句子切碎，才改默认值。否则保持现状。

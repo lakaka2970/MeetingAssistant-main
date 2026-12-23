@@ -161,6 +161,8 @@ export function useSettingsDraft(
   );
   const [moonshine, setMoonshine] = useState(settings.asr.moonshineEnabled);
   // P1-1: term list switch + the user's own entries
+  // P0-2: streaming session lifecycle (per-utterance | persistent)
+  const [streamMode, setStreamMode] = useState(settings.asr.streamMode);
   const [glossaryOn, setGlossaryOn] = useState(settings.asr.glossary.enabled);
   const [glossaryManual, setGlossaryManual] = useState(settings.asr.glossary.manual.join('、'));
   const [cloudBaseUrl, setCloudBaseUrl] = useState(settings.asr.cloud.baseUrl ?? '');
@@ -452,6 +454,7 @@ export function useSettingsDraft(
           backend: asrBackend,
           strategy: asrBackend === 'local' ? strategy : undefined,
           moonshineEnabled: asrBackend === 'local' ? moonshine : undefined,
+          streamMode,
           glossary: {
             enabled: glossaryOn,
             manual: glossaryManual
@@ -776,6 +779,8 @@ export function useSettingsDraft(
     setStrategy,
     moonshine,
     setMoonshine,
+    streamMode,
+    setStreamMode,
     glossaryOn,
     setGlossaryOn,
     glossaryManual,

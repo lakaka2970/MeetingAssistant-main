@@ -121,6 +121,10 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       // is an explicit opt-in (it downloads a ~30 MB English model)
       strategy: 'balanced',
       moonshineEnabled: false,
+      // P0-2: keep one WS session per channel open instead of closing it on
+      // every VAD utterance. Off until measured — the per-utterance finalize is
+      // what produced the 872–882 ms local e2e (guide §5.2).
+      streamMode: 'per-utterance',
       // P1-1: domain terms cost no latency and fix exactly the errors a later
       // correction pass would have to risk fixing; on by default.
       glossary: { enabled: true, manual: [], vocabularyId: '' },
@@ -353,6 +357,9 @@ export function mergeSettingsWithDefaults(
       localRealtime: { ...defaults.asr.localRealtime, ...raw.asr?.localRealtime },
       strategy: raw.asr?.strategy ?? defaults.asr.strategy,
       moonshineEnabled: raw.asr?.moonshineEnabled ?? defaults.asr.moonshineEnabled,
+      // anything other than the exact string falls back to the default: a
+      // hand-edited value must not silently switch the engine's lifecycle
+      streamMode: raw.asr?.streamMode === 'persistent' ? 'persistent' : 'per-utterance',
       // the term list is user text from disk: sanitized on the way in, exactly
       // like personas, because it reaches a provider request verbatim
       glossary: {
@@ -674,6 +681,9 @@ export class SettingsStore {
     }
     if (patch.asr) {
       const { cloud, realtime, localRealtime, ...rest } = patch.asr;
+      if (rest.streamMode !== undefined) {
+        rest.streamMode = rest.streamMode === 'persistent' ? 'persistent' : 'per-utterance';
+      }
       Object.assign(this.data.asr, stripUndefined(rest));
       if (localRealtime) {
         this.data.asr.localRealtime = {
@@ -864,6 +874,7 @@ export class SettingsStore {
         localRealtime: { model: d.asr.localRealtime?.model },
         strategy: d.asr.strategy ?? 'balanced',
         moonshineEnabled: !!d.asr.moonshineEnabled,
+        streamMode: d.asr.streamMode === 'persistent' ? 'persistent' : 'per-utterance',
         glossary: {
           enabled: d.asr.glossary?.enabled !== false,
           manual: d.asr.glossary?.manual ?? [],

@@ -595,6 +595,8 @@ function bootstrap(): void {
       // P1-1: only the realtime engines take terms; whisper/HTTP segment ASR
       // have no field for them, and sending one would be a no-op with a log
       glossary: backend === 'local-realtime' || backend === 'cloud-realtime' ? buildGlossary() : undefined,
+      // P0-2: only the streaming backend reads this; the others ignore it
+      streamMode: a.streamMode === 'persistent' ? ('persistent' as const) : ('per-utterance' as const),
     };
   }
 
@@ -1758,7 +1760,9 @@ function bootstrap(): void {
           patch.asr.localRealtime !== undefined ||
           // P1-1: the term list is sent at session open, so a change only takes
           // effect on a rebuilt engine — without this the switch looks dead
-          patch.asr.glossary !== undefined)
+          patch.asr.glossary !== undefined ||
+          // P0-2: streamMode is read at session open too
+          patch.asr.streamMode !== undefined)
       ) {
         // While the wizard is up the engine must NOT be rebuilt per key save:
         // on a first run nothing is configured yet (a restart would spawn the

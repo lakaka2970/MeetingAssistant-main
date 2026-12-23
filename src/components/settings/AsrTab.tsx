@@ -70,6 +70,17 @@ export function AsrTab({ d }: { d: SettingsDraft }) {
       {(d.asrBackend === 'local-realtime' || d.asrBackend === 'cloud-realtime') && (
         <>
           <div className="settings-row">
+            <label>{t.settings.streamModeLabel}</label>
+            <select
+              value={d.streamMode}
+              onChange={(e) => d.setStreamMode(e.target.value as typeof d.streamMode)}
+            >
+              <option value="per-utterance">{t.settings.streamModePerUtterance}</option>
+              <option value="persistent">{t.settings.streamModePersistent}</option>
+            </select>
+            <span className="settings-inline-hint">{t.settings.streamModeHint}</span>
+          </div>
+          <div className="settings-row">
             <label>{t.settings.glossaryLabel}</label>
             <select
               value={d.glossaryOn ? 'on' : 'off'}

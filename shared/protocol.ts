@@ -31,6 +31,14 @@ export type { Persona as ExamPersona, TraitTarget as ExamTraitTarget } from './p
 // ---------- Settings ----------
 
 export type AsrLanguage = 'auto' | 'chinese' | 'english';
+/**
+ * P0-2: how a streaming ASR session is finalized.
+ * `per-utterance` (default) closes the session when the local VAD ends a line —
+ * the behaviour that produced the 872–882 ms local e2e. `persistent` keeps one
+ * session open and lets the service endpoint sentences; it is an A/B knob and
+ * stays off by default until measured (guide §5).
+ */
+export type AsrStreamMode = 'per-utterance' | 'persistent';
 export type AnswerLang = 'chinese' | 'english';
 /** who is speaking: the other party (system audio) vs the user (microphone) */
 export type Speaker = 'them' | 'me';
@@ -354,6 +362,8 @@ export interface SettingsFile {
     strategy?: 'accuracy' | 'balanced' | 'latency';
     /** load the moonshine fast lane at all (default off — opt-in download) */
     moonshineEnabled?: boolean;
+    /** P0-2: streaming session lifecycle; default `per-utterance` */
+    streamMode?: AsrStreamMode;
     /**
      * P1-1: domain term list handed to the ASR engine at run-task, which is the
      * only accuracy knob that costs no latency. On by default; the sources are
@@ -635,6 +645,8 @@ export interface PublicSettings {
     /** upgrade P1: dual-engine strategy + English fast lane toggle */
     strategy: 'accuracy' | 'balanced' | 'latency';
     moonshineEnabled: boolean;
+    /** P0-2: streaming session lifecycle (default `per-utterance`) */
+    streamMode: AsrStreamMode;
     /** P1-1: term-list switch + the user's own entries (never the derived list) */
     glossary: { enabled: boolean; manual: string[]; vocabularyId: string };
   };
@@ -803,6 +815,7 @@ export interface SettingsPatch {
     localRealtime?: { model?: string };
     strategy?: 'accuracy' | 'balanced' | 'latency';
     moonshineEnabled?: boolean;
+    streamMode?: AsrStreamMode;
     glossary?: { enabled?: boolean; manual?: string[]; vocabularyId?: string };
   };
   ui?: {

@@ -1,7 +1,7 @@
 # MeetingAssistant 升级开发指导（2026-12）
 
-> 状态：**M0 / M1 / M2 已实施**（2026-12-23）。完成项：`tools/latency-asr-win.mjs`（M0）、KB-1 分档注入 + P0-1 迁移（M1）、P1-1 术语表（M2）。
-> 待实施：P0-2 长连接 A/B（M4，需实测才改默认）、P1-2 拼音纠错（M3）、P2 异步纠错（M5）、LOCAL 本机优化（仓库外）。
+> 状态：**M0 / M1 / M2 已实施，M4 已实现开关但未改默认**（2026-12-23）。完成项：`tools/latency-asr-win.mjs`（M0）、KB-1 分档注入 + P0-1 迁移（M1）、P1-1 术语表（M2）、P0-2 长连接开关（M4 的代码部分，默认仍是 `per-utterance`）。
+> 待实施：P0-2 的 A/B（需真实 Key 与 5 连播实测）、P1-2 拼音纠错（M3）、P2 异步纠错（M5）、LOCAL 本机优化（仓库外）。
 > 实施时与本文的偏差记录在文末「实施记录」一节。
 > 基线：`feat/v1.0.4-in-app-update` @ `8084b86`，工作区干净
 > 撰写：2026-12-23
@@ -692,9 +692,23 @@ local-tuning/
 - sidecar：`tools/funasr_stream_server.py` 解析 `payload.parameters.hotwords` 并传给 `_infer_oneshot` 的 `generate(hotwords=…)`；**stream 模式忽略**（paraformer 没有热词）。最多 15 个，超出的在服务端再截一次（那是别的进程，不能信任调用方）。
 - **未实测**：真实录音的转写对比、云端是否接受新参数、词表 5/10/15/30 的拐点。本机没有可用 Key，也没有 funasr 环境。
 
-### 没做的（明确留在此处）
+### P0-2 — 流式长连接开关（默认不动）
 
-- P0-2 长连接：只留方案。改它需要先有 M0 的云端基线，否则可能把已修好的 872 ms 退回去。
+- 新增 `electron/asr/streamPolicy.ts`（`closesSessionOnVadSegment`）与 `electron/asr/streamClock.ts`
+  （锚点窗口）。`WorkerInit.streamMode` / `AsrHostOptions.streamMode` / `StreamingSessionOptions.streamMode`
+  透传；设置项 `asr.streamMode`（默认 `per-utterance`，非法值回落）。
+- `persistent` 分支：本地 VAD 报 `segment` 时**不** `closeStream`，持续 `push`；唯一的关闭路径是
+  `STREAM_IDLE_CLOSE_MS` 的空闲回收（以及 flush/shutdown）。
+- `run-task`：仅 `streamMode === 'persistent'` 时追加 `max_sentence_silence: 800`、`heartbeat: true`、
+  `multi_threshold_mode_enabled: true`。800 是文档范围 200–6000 内、且避开 fun-asr 默认 1300（那会让
+  长连接比它替代的 300 ms 本地挂起更慢）。`per-utterance` 的帧与改前**逐字节一致**（有测试钉住）。
+- 锚点窗口：`recordPushedAudio` 只为最近 60 s 的音频保留锚点。长连接下锚点原来会无限增长、扫描也随
+  会话变长；`captureWallAt` 对窗口外的时间回落到 `epoch + ms`（与原来无锚点时的回退一致）。
+- 设置 UI：设置 → 语音识别 →「流式会话方式」（`asr.streamMode` 变化会重建 ASR 引擎，同 `glossary`）。
+- **未做 A/B**：`npm run latency:asr:win -- --backend cloud-realtime` 需要 `MC_RT_KEY`；5 连播实测
+  仍然缺。判据未满足前默认保持 `per-utterance`（方案 §5.5）。
+
+### 没做的（明确留在此处）
 - P1-2 拼音纠错：**没有可用的离线拼音库**。仓库现在没有任何拼音依赖，新增一个需要先给包体对比（`OPTIMIZATION_PLAN` §1 的规矩）；在拿到体积数字之前不引入。因此本项未实现 —— 这比引入一个来路不明的大包更符合「不误改」红线。
 - P2 异步纠错：依赖 P1-2 的候选检测，随 P1-2 一起推迟。
 - LOCAL 本机优化：按方案留在 `D:\Work\MeetingAssistant-local-tuning\`（仓库外），本轮未动。

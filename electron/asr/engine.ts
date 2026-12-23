@@ -55,11 +55,13 @@ export interface StreamingSentence {
   endMs: number;
 }
 
-/** per-session options beyond the language hint (P1-1: domain terms) */
+/** per-session options beyond the language hint (P1-1: domain terms, P0-2: mode) */
 export interface StreamingSessionOptions {
   language?: 'auto' | string;
   /** already packed by shared/glossary.ts; see StreamSessionOptions in the engine */
   glossary?: { contextText?: string; hotwords?: string[] };
+  /** P0-2: `persistent` adds the service-side endpointing parameters to run-task */
+  streamMode?: 'per-utterance' | 'persistent';
 }
 
 export interface StreamingSessionCallbacks {

@@ -34,6 +34,8 @@ const built = existsSync(workerPath);
 function mockAsr(delayMs: number, frames = 5) {
   const wss = new WebSocketServer({ port: 0 });
   const port = (wss.address() as { port: number }).port;
+  /** every run-task payload this server received (P0-2 asserts on it) */
+  const runTasks: Record<string, unknown>[] = [];
   wss.on('connection', (ws: WebSocket) => {
     let started = false;
     let spoken = 0;
@@ -59,8 +61,9 @@ function mockAsr(delayMs: number, frames = 5) {
         }
         return;
       }
-      const msg = JSON.parse(String(data)) as { header?: { action?: string } };
+      const msg = JSON.parse(String(data)) as { header?: { action?: string }; payload?: Record<string, unknown> };
       if (msg.header?.action === 'run-task') {
+        runTasks.push((msg.payload ?? {}) as Record<string, unknown>);
         ws.send(JSON.stringify({ header: { event: 'task-started', task_id: 't' }, payload: {} }));
         started = true;
       } else if (msg.header?.action === 'finish-task') {
@@ -70,6 +73,7 @@ function mockAsr(delayMs: number, frames = 5) {
   });
   return {
     url: `ws://127.0.0.1:${port}`,
+    runTasks,
     close: () => new Promise<void>((r) => wss.close(() => r())),
   };
 }
@@ -109,6 +113,8 @@ describe.skipIf(!built)('tools/latency-asr-win.mjs', () => {
         '20000',
         '--out',
         outJson,
+        '--stream-mode',
+        'per-utterance',
       ]);
       await mock.close();
 
@@ -157,6 +163,67 @@ describe.skipIf(!built)('tools/latency-asr-win.mjs', () => {
       await new Promise<void>((r) => wss.close(() => r()));
       expect(out).toContain('ASR_E2E_FAIL');
       expect(code).not.toBe(0);
+    },
+    90_000,
+  );
+
+  it(
+    'drives the persistent run-task shape when asked (P0-2 switch is live)',
+    async () => {
+      const mock = mockAsr(100);
+      const outJson = join(dir, 'ab-persistent.json');
+      const { code, out } = await runHarness([
+        '--url',
+        mock.url,
+        '--passes',
+        '1',
+        '--timeout-ms',
+        '20000',
+        '--out',
+        outJson,
+        '--stream-mode',
+        'persistent',
+      ]);
+      await mock.close();
+      expect(out, out).toContain('ASR_E2E_OK');
+      expect(code).toBe(0);
+      const params = (mock.runTasks[0] as { parameters?: Record<string, unknown> } | undefined)
+        ?.parameters;
+      expect(params?.max_sentence_silence).toBeGreaterThanOrEqual(200);
+      expect(params?.heartbeat).toBe(true);
+      expect(params?.multi_threshold_mode_enabled).toBe(true);
+      const rec = JSON.parse(readFileSync(outJson, 'utf8')) as { streamMode: string };
+      expect(rec.streamMode).toBe('persistent');
+    },
+    90_000,
+  );
+
+  it(
+    'keeps the per-utterance frame free of the persistent parameters',
+    async () => {
+      const mock = mockAsr(100);
+      const outJson = join(dir, 'ab-per-utterance.json');
+      const { code, out } = await runHarness([
+        '--url',
+        mock.url,
+        '--passes',
+        '1',
+        '--timeout-ms',
+        '20000',
+        '--out',
+        outJson,
+        '--stream-mode',
+        'per-utterance',
+      ]);
+      await mock.close();
+      expect(out, out).toContain('ASR_E2E_OK');
+      expect(code).toBe(0);
+      const params = (mock.runTasks[0] as { parameters?: Record<string, unknown> } | undefined)
+        ?.parameters;
+      expect(params).not.toHaveProperty('max_sentence_silence');
+      expect(params).not.toHaveProperty('heartbeat');
+      const rec = JSON.parse(readFileSync(outJson, 'utf8')) as { streamMode: string };
+      expect(rec.streamMode).toBe('per-utterance');
     },
     90_000,
   );

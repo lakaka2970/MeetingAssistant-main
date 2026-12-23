@@ -24,6 +24,8 @@ export interface AsrHostOptions {
   strategy?: { mode: 'accuracy' | 'balanced' | 'latency'; moonshine: boolean; remoteHost?: string };
   /** P1-1 domain terms; see WorkerInit.glossary in ./asr/contract */
   glossary?: { contextText?: string; hotwords?: string[] };
+  /** P0-2 streaming session lifecycle; see WorkerInit.streamMode */
+  streamMode?: 'per-utterance' | 'persistent';
 }
 
 export class AsrHost {
@@ -108,6 +110,7 @@ export class AsrHost {
       cloud: opts.cloud,
       strategy: opts.strategy,
       glossary: opts.glossary,
+      streamMode: opts.streamMode,
     });
   }
 

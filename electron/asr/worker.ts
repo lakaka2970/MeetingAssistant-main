@@ -23,6 +23,8 @@ import { AliyunRealtimeEngine } from './aliyunRealtimeEngine';
 import { MoonshineEngine } from './moonshineEngine';
 import { DEFAULT_STRATEGY_OPTIONS, shouldUseFastEngine, strategyLabel, type AsrStrategyOptions } from './strategy';
 import { LanguageRouter, type LidResult } from './langRouter';
+import { captureWallAt, recordPushedAudio, type StreamClock } from './streamClock';
+import { closesSessionOnVadSegment } from './streamPolicy';
 import type { SegmentCloseReason, WorkerInit, WorkerInMessage, WorkerOutMessage } from './contract';
 
 /** same switch as the main process, so one env var lights up the whole chain */
@@ -74,6 +76,8 @@ const routers: Record<Channel, LanguageRouter> = { them: new LanguageRouter(), m
 let language: 'auto' | string = 'auto';
 /** P1-1 domain terms; the local nano engine takes them as generate(hotwords=…) */
 let glossary: { contextText?: string; hotwords?: string[] } | undefined;
+/** P0-2: per-utterance (default) finalizes on the local VAD; persistent lets the service */
+let streamMode: 'per-utterance' | 'persistent' = 'per-utterance';
 let queue: PendingSegment[] = [];
 let transcribing = false;
 let segCounter = 0;
@@ -96,35 +100,8 @@ const RING_MS = 300;
 /** close the WS after this much silence (cost gate; service dies at ~23 s idle anyway) */
 const STREAM_IDLE_CLOSE_MS = 10_000;
 
-/**
- * Service audio time -> the wallclock at which we actually captured that sample.
- *
- * `epoch + endMs` assumed the service's audio clock advances exactly with wall
- * time from session open. It does not: the pre-roll is pushed in one burst, and
- * every frame after that is delivered whenever the tap produced it. The error is
- * a per-session offset on the whole e2e number — exactly the kind of thing that
- * makes a fixed 1.7 s look like model latency when it is arithmetic.
- *
- * One clock per session, not per channel: closing a session and opening the next
- * one (which the VAD-triggered finalize now does on every utterance) leaves the
- * old session's final sentence in flight, and if it had to read the new
- * session's anchors the lookup silently returned a time ~10 s away.
- */
-type StreamClock = { anchors: { audioMs: number; captureTs: number }[]; pushedMs: number };
+/** one clock per active streaming session (see ./streamClock for the logic) */
 const clocks: Record<Channel, StreamClock | null> = { them: null, me: null };
-
-function recordPushedAudio(clock: StreamClock, ms: number, captureTs: number): void {
-  clock.pushedMs += ms;
-  clock.anchors.push({ audioMs: clock.pushedMs, captureTs });
-}
-
-/** wallclock of the frame containing service time `ms`, or the epoch fallback */
-function captureWallAt(clock: StreamClock, epoch: number, ms: number): number {
-  for (const anchor of clock.anchors) {
-    if (anchor.audioMs >= ms) return anchor.captureTs;
-  }
-  return epoch + ms;
-}
 
 setInterval(() => {
   if (!engine || transcribing || shuttingDown || queue.length > 0) return;
@@ -146,6 +123,7 @@ async function handleInit(init: WorkerInit): Promise<void> {
   try {
     language = init.language;
     glossary = init.glossary;
+    streamMode = init.streamMode === 'persistent' ? 'persistent' : 'per-utterance';
     if (init.backend === 'cloud-realtime') {
       if (!init.cloud) throw new Error('cloud streaming ASR is not configured');
       engine = await AliyunRealtimeEngine.load(init.cloud);
@@ -264,7 +242,7 @@ function ensureStream(ch: Channel): void {
         if (!shuttingDown) post({ type: 'error', message: `streaming ASR (${ch}): ${message}`, fatal: false });
       },
     },
-    { language, glossary },
+    { language, glossary, streamMode },
   );
   // flush pre-roll first so the first syllable survives, then live frames follow
   for (const c of ring[ch]) {
@@ -300,7 +278,9 @@ function handleStreamingPcm(pcm: Float32Array, ch: Channel, captureTs: number): 
       // is what made a 700 ms word take ~1.8 s to land — so finalize now and let
       // the next speech-start reopen the session on its 300 ms pre-roll.
       post({ type: 'status', state: 'listening', queuedSegments: 0 });
-      closeStream(ch);
+      // P0-2: persistent keeps the session open and lets the SERVICE endpoint
+      // the sentence; the idle reaper below is the only thing that closes it.
+      if (closesSessionOnVadSegment(streamMode)) closeStream(ch);
     }
     // 'partial' VAD events are meaningless here (service streams its own)
   }

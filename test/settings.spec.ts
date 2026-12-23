@@ -445,6 +445,23 @@ describe('SettingsStore', () => {
     expect(s2.getPublic().asr.localRealtime.model).toBe('paraformer-zh-streaming');
   });
 
+  it('P0-2: defaults asr.streamMode to per-utterance and only accepts the exact persistent string', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    expect(s.data.asr.streamMode).toBe('per-utterance');
+    expect(s.getPublic().asr.streamMode).toBe('per-utterance');
+
+    // anything other than the exact value falls back — a hand-edited file must
+    // not silently switch the engine's session lifecycle
+    writeFileSync(file, JSON.stringify({ version: 2, asr: { streamMode: 'PERSISTENT' } }), 'utf8');
+    const odd = new SettingsStore(file, fakeCipher);
+    expect(odd.data.asr.streamMode).toBe('per-utterance');
+
+    odd.applyPatch({ asr: { streamMode: 'persistent' } });
+    const s2 = new SettingsStore(file, fakeCipher);
+    expect(s2.data.asr.streamMode).toBe('persistent');
+    expect(s2.getPublic().asr.streamMode).toBe('persistent');
+  });
+
   it('stores a nested cloud ASR provider + key, round-trips, and never leaks it', () => {
     const s1 = new SettingsStore(file, fakeCipher);
     s1.applyPatch({
