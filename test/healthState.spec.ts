@@ -55,6 +55,7 @@ function settings(over: Partial<PublicSettings> = {}): PublicSettings {
       localRealtime: { model: 'fun-asr-nano' },
       strategy: 'balanced',
       moonshineEnabled: false,
+      glossary: { enabled: true, manual: [], vocabularyId: '' },
     },
     ui: {
       stealth: true,

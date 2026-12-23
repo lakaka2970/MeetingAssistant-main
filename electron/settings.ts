@@ -121,6 +121,9 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       // is an explicit opt-in (it downloads a ~30 MB English model)
       strategy: 'balanced',
       moonshineEnabled: false,
+      // P1-1: domain terms cost no latency and fix exactly the errors a later
+      // correction pass would have to risk fixing; on by default.
+      glossary: { enabled: true, manual: [], vocabularyId: '' },
     },
     ui: {
       stealth: true,
@@ -350,6 +353,16 @@ export function mergeSettingsWithDefaults(
       localRealtime: { ...defaults.asr.localRealtime, ...raw.asr?.localRealtime },
       strategy: raw.asr?.strategy ?? defaults.asr.strategy,
       moonshineEnabled: raw.asr?.moonshineEnabled ?? defaults.asr.moonshineEnabled,
+      // the term list is user text from disk: sanitized on the way in, exactly
+      // like personas, because it reaches a provider request verbatim
+      glossary: {
+        enabled: raw.asr?.glossary?.enabled !== false,
+        manual: Array.isArray(raw.asr?.glossary?.manual)
+          ? raw.asr.glossary.manual.filter((t): t is string => typeof t === 'string').slice(0, 200)
+          : [],
+        vocabularyId:
+          typeof raw.asr?.glossary?.vocabularyId === 'string' ? raw.asr.glossary.vocabularyId : '',
+      },
     },
     ui: { ...defaults.ui, ...raw.ui },
     audio: { ...defaults.audio, ...raw.audio },
@@ -851,6 +864,11 @@ export class SettingsStore {
         localRealtime: { model: d.asr.localRealtime?.model },
         strategy: d.asr.strategy ?? 'balanced',
         moonshineEnabled: !!d.asr.moonshineEnabled,
+        glossary: {
+          enabled: d.asr.glossary?.enabled !== false,
+          manual: d.asr.glossary?.manual ?? [],
+          vocabularyId: d.asr.glossary?.vocabularyId ?? '',
+        },
       },
       // knowledge lives in a separate file; main fills the real char count
       knowledge: { chars: 0 },

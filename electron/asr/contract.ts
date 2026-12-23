@@ -22,6 +22,12 @@ export interface WorkerInit {
   cloud?: { baseUrl: string; model: string; apiKey: string };
   /** upgrade P1: dual-engine strategy — moonshine-tiny as the English fast lane */
   strategy?: { mode: 'accuracy' | 'balanced' | 'latency'; moonshine: boolean; remoteHost?: string };
+  /**
+   * P1-1 domain terms (shared/glossary.ts). `contextText` is already packed to
+   * the service's ≤5×400-char rule; `hotwords` is only ever sent to a local
+   * sidecar. Absent = no term list, which is the pre-P1-1 behaviour.
+   */
+  glossary?: { contextText?: string; hotwords?: string[] };
 }
 
 export interface WorkerPcm {

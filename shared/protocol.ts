@@ -354,6 +354,18 @@ export interface SettingsFile {
     strategy?: 'accuracy' | 'balanced' | 'latency';
     /** load the moonshine fast lane at all (default off — opt-in download) */
     moonshineEnabled?: boolean;
+    /**
+     * P1-1: domain term list handed to the ASR engine at run-task, which is the
+     * only accuracy knob that costs no latency. On by default; the sources are
+     * whatever the machine has (see electron/asr/glossarySources.ts).
+     */
+    glossary?: {
+      enabled?: boolean;
+      /** terms the user typed in (project code names, people, shorthand) */
+      manual?: string[];
+      /** a precompiled DashScope hotword list id (main business space only) */
+      vocabularyId?: string;
+    };
   };
   ui: {
     stealth: boolean;
@@ -623,6 +635,8 @@ export interface PublicSettings {
     /** upgrade P1: dual-engine strategy + English fast lane toggle */
     strategy: 'accuracy' | 'balanced' | 'latency';
     moonshineEnabled: boolean;
+    /** P1-1: term-list switch + the user's own entries (never the derived list) */
+    glossary: { enabled: boolean; manual: string[]; vocabularyId: string };
   };
   ui: {
     stealth: boolean;
@@ -789,6 +803,7 @@ export interface SettingsPatch {
     localRealtime?: { model?: string };
     strategy?: 'accuracy' | 'balanced' | 'latency';
     moonshineEnabled?: boolean;
+    glossary?: { enabled?: boolean; manual?: string[]; vocabularyId?: string };
   };
   ui?: {
     stealth?: boolean;

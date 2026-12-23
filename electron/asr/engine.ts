@@ -55,6 +55,13 @@ export interface StreamingSentence {
   endMs: number;
 }
 
+/** per-session options beyond the language hint (P1-1: domain terms) */
+export interface StreamingSessionOptions {
+  language?: 'auto' | string;
+  /** already packed by shared/glossary.ts; see StreamSessionOptions in the engine */
+  glossary?: { contextText?: string; hotwords?: string[] };
+}
+
 export interface StreamingSessionCallbacks {
   /**
    * The service accepted the task and the session is live (DashScope
@@ -83,7 +90,7 @@ export interface StreamingSession {
 export interface StreamingAsrEngine extends AsrEngine {
   readonly streaming: true;
   /** open a live session; returns synchronously, connects in the background */
-  openSession(cb: StreamingSessionCallbacks, opts?: { language?: 'auto' | string }): StreamingSession;
+  openSession(cb: StreamingSessionCallbacks, opts?: StreamingSessionOptions): StreamingSession;
 }
 
 export function isStreamingEngine(e: AsrEngine): e is StreamingAsrEngine {

@@ -67,6 +67,32 @@ export function AsrTab({ d }: { d: SettingsDraft }) {
           </div>
         </>
       )}
+      {(d.asrBackend === 'local-realtime' || d.asrBackend === 'cloud-realtime') && (
+        <>
+          <div className="settings-row">
+            <label>{t.settings.glossaryLabel}</label>
+            <select
+              value={d.glossaryOn ? 'on' : 'off'}
+              onChange={(e) => d.setGlossaryOn(e.target.value === 'on')}
+            >
+              <option value="on">{t.settings.autoLaunchOn}</option>
+              <option value="off">{t.settings.autoLaunchOff}</option>
+            </select>
+            <span className="settings-inline-hint">{t.settings.glossaryHint}</span>
+          </div>
+          {d.glossaryOn && (
+            <div className="settings-row">
+              <label>{t.settings.glossaryManual}</label>
+              <input
+                type="text"
+                value={d.glossaryManual}
+                onChange={(e) => d.setGlossaryManual(e.target.value)}
+                placeholder={t.settings.glossaryManualPlaceholder}
+              />
+            </div>
+          )}
+        </>
+      )}
       {d.asrBackend === 'cloud-realtime' && (
         <>
           <div className="settings-row">

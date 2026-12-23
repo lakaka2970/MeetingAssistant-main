@@ -26,6 +26,7 @@ First start downloads the model(s) from ModelScope (China-direct).
 """
 import argparse
 import asyncio
+import functools
 import json
 import logging
 import sys
@@ -145,11 +146,16 @@ def _infer_stream(pcm: np.ndarray, cache: dict, is_final: bool) -> str:
     )))
 
 
-def _infer_oneshot(pcm: np.ndarray) -> str:
+def _infer_oneshot(pcm: np.ndarray, hotwords=None) -> str:
     import torch
 
     tensor = torch.from_numpy(np.ascontiguousarray(pcm))
-    return _text_of(_timed(lambda: _models["oneshot"].generate(input=tensor, batch_size=1)))
+    # Domain terms ride the model's own decoder bias — zero added latency. The
+    # caller keeps the list to ~5-15 entries; more than that degrades ordinary
+    # words, and stream mode ignores them entirely (only the one-shot Fun-ASR
+    # path supports hotwords; SeACo-Paraformer's is a different checkpoint).
+    kw = {"hotwords": hotwords} if hotwords else {}
+    return _text_of(_timed(lambda: _models["oneshot"].generate(input=tensor, batch_size=1, **kw)))
 
 
 class Session:
@@ -169,6 +175,7 @@ class Session:
         self.cache = {}
         self.text = ""
         # oneshot mode
+        self.hotwords = []  # from run-task payload.parameters.hotwords
         self.sent_buf = np.zeros(0, dtype=np.float32)  # current open sentence
         self.pre_block = np.zeros(0, dtype=np.float32)  # rolling pre-roll
         self.last_partial_samples = 0
@@ -291,7 +298,9 @@ class Session:
             async def run_partial():
                 try:
                     loop = asyncio.get_running_loop()
-                    text = await loop.run_in_executor(_executor, _infer_oneshot, snapshot)
+                    text = await loop.run_in_executor(
+                        _executor, functools.partial(_infer_oneshot, hotwords=self.hotwords), snapshot
+                    )
                     if text and gen == self.sent_gen:  # sentence not finalized meanwhile
                         await self.send_sentence(text, end=False)
                 except Exception as e:
@@ -319,7 +328,9 @@ class Session:
         loop = asyncio.get_running_loop()
         # latency split: endpointing wait vs full-sentence decode
         t0 = time.time()
-        text = await loop.run_in_executor(_executor, _infer_oneshot, pcm)
+        text = await loop.run_in_executor(
+            _executor, functools.partial(_infer_oneshot, hotwords=self.hotwords), pcm
+        )
         log.info(
             "finalize: audio=%.0fms silenceAtTrigger=%.0fms infer=%.0fms",
             len(pcm) / 16.0, self.silence_ms, (time.time() - t0) * 1000.0,
@@ -368,8 +379,13 @@ async def handle(ws):
             action = (j.get("header") or {}).get("action")
             if action == "run-task":
                 session.task_id = (j.get("header") or {}).get("task_id", "")
-                requested = ((j.get("payload") or {}).get("model")) or ""
+                payload = (j.get("payload") or {})
+                requested = payload.get("model") or ""
                 session.mode = pick_mode(requested)
+                raw_hot = ((payload.get("parameters") or {}).get("hotwords")) or []
+                # bounded: the app already trims to 15, but this endpoint is a
+                # separate process that anything on localhost can post to
+                session.hotwords = [str(t).strip() for t in raw_hot if str(t).strip()][:15]
                 await session.send_event("task-started")
                 log.info("task-started %s model=%s -> %s", session.task_id, requested, session.mode)
             elif action == "finish-task":

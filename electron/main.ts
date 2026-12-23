@@ -27,6 +27,7 @@ import {
   type LinuxDisplayBackend,
 } from '../shared/platform';
 import { AsrHost } from './asrHost';
+import { collectGlossary } from './asr/glossarySources';
 import {
   LocalPythonProbe,
   buildDiagnosticsReport,
@@ -521,6 +522,36 @@ function bootstrap(): void {
     return pub;
   }
 
+  /**
+   * P1-1: build the term list once per ASR (re)start — never per sentence.
+   * Sources, best first: the bound knowledge base's aliases/scenarios, then the
+   * vector store (the only automatic source when no KB is bound), then the
+   * user's own entries. Costs one pass over ≤400 record heads, in main.
+   */
+  function buildGlossary(): { terms: string[]; contextText: string; hotwords: string[] } {
+    const g = settings.data.asr.glossary;
+    if (g?.enabled === false) return { terms: [], contextText: '', hotwords: [] };
+    let kb: { aliases: Record<string, string[]>; scenarios: string[] } | null = null;
+    try {
+      const bound = (settings.data.rag?.kbIndex ?? '').trim();
+      if (bound) {
+        const hits = rag.kbSample();
+        if (hits) kb = hits;
+      }
+    } catch {
+      kb = null; // a broken KB must not stop ASR from starting
+    }
+    const out = collectGlossary({
+      kb,
+      vectorTexts: rag.recordsForGlossary(400),
+      manual: g?.manual ?? [],
+    });
+    console.log(
+      `[asr] glossary: ${out.terms.length} terms (context ${out.contextText.length} chars, hotwords ${out.hotwords.length})`,
+    );
+    return out;
+  }
+
   function buildAsrOptions() {
     const a = settings.data.asr;
     const backend = a.backend ?? 'local';
@@ -561,6 +592,9 @@ function bootstrap(): void {
               remoteHost: settings.data.rag?.remoteHost ?? 'https://hf-mirror.com',
             }
           : undefined,
+      // P1-1: only the realtime engines take terms; whisper/HTTP segment ASR
+      // have no field for them, and sending one would be a no-op with a log
+      glossary: backend === 'local-realtime' || backend === 'cloud-realtime' ? buildGlossary() : undefined,
     };
   }
 
@@ -1721,7 +1755,10 @@ function bootstrap(): void {
         (patch.asr.backend !== undefined ||
           patch.asr.cloud !== undefined ||
           patch.asr.realtime !== undefined ||
-          patch.asr.localRealtime !== undefined)
+          patch.asr.localRealtime !== undefined ||
+          // P1-1: the term list is sent at session open, so a change only takes
+          // effect on a rebuilt engine — without this the switch looks dead
+          patch.asr.glossary !== undefined)
       ) {
         // While the wizard is up the engine must NOT be rebuilt per key save:
         // on a first run nothing is configured yet (a restart would spawn the

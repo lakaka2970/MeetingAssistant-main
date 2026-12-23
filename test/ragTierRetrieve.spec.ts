@@ -149,3 +149,32 @@ describe('the production settings closure', () => {
     expect(closure).toContain('tieredInjection');
   });
 });
+
+describe('recordsForGlossary on a cold start', () => {
+  it('reads the index file instead of returning nothing before the embedder warms', async () => {
+    // startMainApp calls startAsr() BEFORE rag.ensureReady(), so on the first
+    // session of every boot `storeLoaded` is false. Returning [] there meant the
+    // term list was empty exactly when users first notice the feature.
+    const { writeIndexFileAtomic } = await import('../electron/rag/service');
+    const { join } = await import('node:path');
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    const dir2 = mkdtempSync(join(tmpdir(), 'mc-cold-'));
+    try {
+      const idxDir = join(dir2, 'rag');
+      mkdirSync(idxDir, { recursive: true });
+      const store = new VectorStore('bge-m3', () => undefined);
+      store.add({ source: 'doc', ref: 'a.md', text: '用 Redis 做缓存', embedding: atCosine(1) });
+      writeIndexFileAtomic(join(idxDir, 'index.json'), JSON.stringify(store.serialize()));
+      const svc = new RagService({
+        userDataDir: dir2,
+        modelsDir: join(dir2, 'models'),
+        getSettings: () => ({ enabled: true, model: 'bge-m3', topK: 3, minScore: 0.2, remoteHost: '', kbIndex: '' }),
+      });
+      // deliberately NOT ready and NOT loaded
+      expect((svc as unknown as { storeLoaded: boolean }).storeLoaded).toBe(false);
+      expect(svc.recordsForGlossary(10)).toContain('用 Redis 做缓存');
+    } finally {
+      rmSync(dir2, { recursive: true, force: true });
+    }
+  });
+});

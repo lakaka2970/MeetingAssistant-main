@@ -652,6 +652,35 @@ export class RagService {
     return this.ingest({ text, source: 'custom_note', ref: 'notes', replace: true });
   }
 
+  /**
+   * Text of the indexed material, for the ASR term list (P1-1). Never spawns
+   * the embedder: an index that was never loaded means there is nothing indexed
+   * yet, which is a valid answer rather than a reason to pay a model load.
+   * Only chunk records, not prepared answers — a Q&A pair is written in the
+   * question's words, and those are already the words the engine gets right.
+   */
+  recordsForGlossary(limit = 400): string[] {
+    // Load the index on demand. The ASR worker starts BEFORE the embedder is
+    // warmed (startMainApp: startAsr() then rag.ensureReady()), so on the first
+    // session of every boot the store is not loaded yet — and returning [] there
+    // made the term list empty exactly when the feature is first noticed.
+    // Reading index.json costs one parse and spawns no worker.
+    if (!this.storeLoaded || !this.store) {
+      try {
+        if (!existsSync(this.indexPath)) return [];
+        this.ensureStore();
+      } catch {
+        return [];
+      }
+    }
+    if (!this.store) return [];
+    return this.store
+      .allRecords()
+      .filter((r) => r.source !== 'qa' && r.source !== 'fact')
+      .slice(0, limit)
+      .map((r) => r.text);
+  }
+
   /** true when the notes (or their Q&A) are already in the index */
   hasNotesRecords(): boolean {
     if (!this.storeLoaded || !this.store) return false;
@@ -901,6 +930,27 @@ export class RagService {
   unbindKb(): void {
     this.kb.clear();
     this.kbPathLoaded = null;
+  }
+
+  /**
+   * The bound knowledge base's own term evidence, for the ASR glossary (P1-1).
+   * `aliases` are the file's term equivalences (NMS ⇄ 非极大值抑制) — the single
+   * best term source there is — and `scenarios` are the chunk-level keywords the
+   * autoKb build already derived. Empty when nothing is bound.
+   */
+  kbSample(): { aliases: Record<string, string[]>; scenarios: string[] } | null {
+    this.ensureKb();
+    const s = this.kb.state;
+    if (!s.loaded) return null;
+    const aliases = this.kb.aliasTable();
+    const scenarios: string[] = [];
+    for (const c of this.kb.allChunks()) {
+      for (const sc of c.scenarios) if (scenarios.length < 200) scenarios.push(sc);
+    }
+    // an index with no aliases and no scenarios carries no term evidence;
+    // returning it would make the caller think the KB channel answered
+    if (!scenarios.length && Object.keys(aliases).length === 0) return null;
+    return { aliases, scenarios };
   }
 
   async dispose(): Promise<void> {

@@ -72,6 +72,8 @@ let strategy: AsrStrategyOptions = { ...DEFAULT_STRATEGY_OPTIONS };
 const vads: Record<Channel, VadSegmenter> = { them: new VadSegmenter(), me: new VadSegmenter() };
 const routers: Record<Channel, LanguageRouter> = { them: new LanguageRouter(), me: new LanguageRouter() };
 let language: 'auto' | string = 'auto';
+/** P1-1 domain terms; the local nano engine takes them as generate(hotwords=…) */
+let glossary: { contextText?: string; hotwords?: string[] } | undefined;
 let queue: PendingSegment[] = [];
 let transcribing = false;
 let segCounter = 0;
@@ -143,6 +145,7 @@ setInterval(() => {
 async function handleInit(init: WorkerInit): Promise<void> {
   try {
     language = init.language;
+    glossary = init.glossary;
     if (init.backend === 'cloud-realtime') {
       if (!init.cloud) throw new Error('cloud streaming ASR is not configured');
       engine = await AliyunRealtimeEngine.load(init.cloud);
@@ -261,7 +264,7 @@ function ensureStream(ch: Channel): void {
         if (!shuttingDown) post({ type: 'error', message: `streaming ASR (${ch}): ${message}`, fatal: false });
       },
     },
-    { language },
+    { language, glossary },
   );
   // flush pre-roll first so the first syllable survives, then live frames follow
   for (const c of ring[ch]) {

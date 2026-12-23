@@ -222,6 +222,13 @@ export class KbRetrieval {
     this.status = { loaded: false, file: '', chunks: 0, docs: 0, aliases: 0, mtimeMs: 0, error: '' };
   }
 
+  /** the alias table as plain data, for the ASR term list (P1-1) */
+  aliasTable(): Record<string, string[]> {
+    const out: Record<string, string[]> = {};
+    for (const [term, targets] of this.aliases) out[term] = [...targets];
+    return out;
+  }
+
   /**
    * Query expansion by term alias. Appending the expansions to the query (rather
    * than re-scoring) keeps the inverted index untouched and keeps the measured

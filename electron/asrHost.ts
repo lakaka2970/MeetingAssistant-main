@@ -22,6 +22,8 @@ export interface AsrHostOptions {
   cloud?: { baseUrl: string; model: string; apiKey: string };
   /** upgrade P1: English fast lane (moonshine-tiny) + strategy mode */
   strategy?: { mode: 'accuracy' | 'balanced' | 'latency'; moonshine: boolean; remoteHost?: string };
+  /** P1-1 domain terms; see WorkerInit.glossary in ./asr/contract */
+  glossary?: { contextText?: string; hotwords?: string[] };
 }
 
 export class AsrHost {
@@ -105,6 +107,7 @@ export class AsrHost {
       language: opts.language,
       cloud: opts.cloud,
       strategy: opts.strategy,
+      glossary: opts.glossary,
     });
   }
 

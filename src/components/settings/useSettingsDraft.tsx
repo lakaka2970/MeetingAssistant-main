@@ -160,6 +160,9 @@ export function useSettingsDraft(
     settings.asr.strategy ?? 'balanced',
   );
   const [moonshine, setMoonshine] = useState(settings.asr.moonshineEnabled);
+  // P1-1: term list switch + the user's own entries
+  const [glossaryOn, setGlossaryOn] = useState(settings.asr.glossary.enabled);
+  const [glossaryManual, setGlossaryManual] = useState(settings.asr.glossary.manual.join('、'));
   const [cloudBaseUrl, setCloudBaseUrl] = useState(settings.asr.cloud.baseUrl ?? '');
   const [cloudModel, setCloudModel] = useState(settings.asr.cloud.model ?? '');
   const [rtBaseUrl, setRtBaseUrl] = useState(settings.asr.realtime.baseUrl ?? '');
@@ -449,6 +452,13 @@ export function useSettingsDraft(
           backend: asrBackend,
           strategy: asrBackend === 'local' ? strategy : undefined,
           moonshineEnabled: asrBackend === 'local' ? moonshine : undefined,
+          glossary: {
+            enabled: glossaryOn,
+            manual: glossaryManual
+              .split(/[、,\n]+/)
+              .map((t) => t.trim())
+              .filter(Boolean),
+          },
           // local backends have no cloud provider; leave the stored value alone
           ...(asrBackend === 'cloud-realtime'
             ? {
@@ -766,6 +776,10 @@ export function useSettingsDraft(
     setStrategy,
     moonshine,
     setMoonshine,
+    glossaryOn,
+    setGlossaryOn,
+    glossaryManual,
+    setGlossaryManual,
     cloudBaseUrl,
     setCloudBaseUrl,
     cloudModel,

@@ -686,6 +686,11 @@ const zh = {
     strategyAccuracy: '准确度优先（Whisper 全量）',
     strategyBalanced: '均衡（英文短句用 Moonshine 快档）',
     strategyLatency: '延迟优先（英文全部走 Moonshine）',
+    glossaryLabel: '领域术语表',
+    glossaryHint:
+      '把知识库里的专业术语、英文缩写提前告诉识别引擎，能明显减少「Redis→瑞迪斯」这类错字，且不增加任何延迟。来源：已绑定的知识库 + 已导入的资料 + 下面的手写补充。',
+    glossaryManual: '手写补充',
+    glossaryManualPlaceholder: '项目代号、人名、内部简称，用顿号或逗号分隔',
     moonshineLabel: 'Moonshine 英文快档',
     moonshineHint: '加载 ~30MB 英文模型；中文识别不变，仍由主引擎负责。',
     captureBackendLabel: '音频采集后端',
@@ -1524,6 +1529,11 @@ const en: Dict = {
     strategyAccuracy: 'Accuracy first (whisper for everything)',
     strategyBalanced: 'Balanced (short English → Moonshine)',
     strategyLatency: 'Latency first (all English → Moonshine)',
+    glossaryLabel: 'Domain terms',
+    glossaryHint:
+      'Tells the ASR engine your technical terms and abbreviations up front, which cuts “Redis → 瑞迪斯” style errors at zero added latency. Sources: the bound knowledge base, your imported documents, and the list below.',
+    glossaryManual: 'Extra terms',
+    glossaryManualPlaceholder: 'project code names, people, internal shorthand — comma-separated',
     moonshineLabel: 'Moonshine English fast lane',
     moonshineHint: 'Loads a ~30MB English model; Chinese keeps using the primary engine.',
     captureBackendLabel: 'Audio capture backend',

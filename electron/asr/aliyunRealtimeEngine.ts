@@ -26,6 +26,21 @@ import type {
   TranscribeResult,
 } from './engine';
 import type { CloudAsrConfig } from './cloudEngine';
+import { inputContextFor, isLocalEndpoint } from '../../shared/glossary';
+
+/** P1-1: the domain term list a session may send (see shared/glossary.ts) */
+export interface GlossaryPayload {
+  /** already packed to the service's ≤400-char rule by shared/glossary.ts */
+  contextText?: string;
+  /** local-sidecar-only: `parameters.hotwords` (the cloud rejects unknown keys) */
+  hotwords?: string[];
+}
+
+/** options for one streaming session beyond the language hint */
+export interface StreamSessionOptions {
+  language?: 'auto' | string;
+  glossary?: GlossaryPayload;
+}
 
 /** float32 [-1,1] -> 16-bit little-endian PCM (the wire format). */
 export function f32ToPcm16(pcm: Float32Array): Buffer {
@@ -73,6 +88,42 @@ export function parseServerEvent(data: string): ServerEvent | null {
 
 const FINISH_TIMEOUT_MS = 5000;
 
+/**
+ * The `run-task` payload for one session (pure, so the two glossary guard rails
+ * are testable without a socket).
+ *
+ * The rails, both about the service failing the TASK rather than a word:
+ *  - `input.context` is fun-asr only — paraformer rejects it;
+ *  - `parameters.hotwords` is the LOCAL sidecar's field — a cloud endpoint
+ *    answers an unknown parameter with `task-failed`, losing every sentence.
+ */
+export function buildRunTaskPayload(
+  cfg: { baseUrl: string; model: string },
+  taskId: string,
+  opts: StreamSessionOptions = {},
+): Record<string, unknown> {
+  const hints = languageHints(opts.language);
+  const local = isLocalEndpoint(cfg.baseUrl);
+  const context = local ? undefined : inputContextFor(cfg.model, opts.glossary?.contextText ?? '');
+  const hotwords = local && opts.glossary?.hotwords?.length ? opts.glossary.hotwords : undefined;
+  return {
+    header: { action: 'run-task', task_id: taskId, streaming: 'duplex' },
+    payload: {
+      task_group: 'audio',
+      task: 'asr',
+      function: 'recognition',
+      model: cfg.model,
+      parameters: {
+        format: 'pcm',
+        sample_rate: 16000,
+        ...(hints ? { language_hints: hints } : {}),
+        ...(hotwords ? { hotwords } : {}),
+      },
+      input: context ? { context } : {},
+    },
+  };
+}
+
 class AliyunRtSession implements StreamingSession {
   private ws: WebSocket;
   private readonly taskId = randomUUID();
@@ -84,7 +135,7 @@ class AliyunRtSession implements StreamingSession {
   constructor(
     cfg: CloudAsrConfig,
     private readonly cb: StreamingSessionCallbacks,
-    language?: 'auto' | string,
+    opts: StreamSessionOptions = {},
   ) {
     this.ws = new WebSocket(cfg.baseUrl, {
       // local sidecar (ws://127.0.0.1) needs no auth; omit the header entirely
@@ -93,22 +144,12 @@ class AliyunRtSession implements StreamingSession {
     });
 
     this.ws.on('open', () => {
-      const hints = languageHints(language);
-      const runTask = {
-        header: { action: 'run-task', task_id: this.taskId, streaming: 'duplex' },
-        payload: {
-          task_group: 'audio',
-          task: 'asr',
-          function: 'recognition',
-          model: cfg.model,
-          parameters: {
-            format: 'pcm',
-            sample_rate: 16000,
-            ...(hints ? { language_hints: hints } : {}),
-          },
-          input: {},
-        },
-      };
+      const runTask = buildRunTaskPayload(cfg, this.taskId, opts);
+      if (opts.glossary?.contextText && !(runTask.payload as { input: { context?: unknown } }).input.context && !isLocalEndpoint(cfg.baseUrl)) {
+        // visible on purpose: a silent drop here looks exactly like "the term
+        // list did nothing", which is how a wrong conclusion gets recorded
+        console.log(`[rt] glossary not sent: model ${cfg.model} takes no input.context`);
+      }
       this.ws.send(JSON.stringify(runTask));
     });
 
@@ -230,8 +271,8 @@ export class AliyunRealtimeEngine implements StreamingAsrEngine, AsrEngine {
     return 0; // stateless per-session; nothing to warm
   }
 
-  openSession(cb: StreamingSessionCallbacks, opts?: { language?: 'auto' | string }): StreamingSession {
-    return new AliyunRtSession(this.cfg, cb, opts?.language);
+  openSession(cb: StreamingSessionCallbacks, opts?: StreamSessionOptions): StreamingSession {
+    return new AliyunRtSession(this.cfg, cb, opts ?? {});
   }
 
   /**
