@@ -72,6 +72,8 @@ const zh = {
     modeDual: '双屏',
     settingsTitle: '设置',
     hideTitle: '隐藏窗口（快捷键再次呼出）',
+    closeHidesTitle: '隐藏窗口，不退出软件（完全退出请点 ⋯ 菜单）',
+    moreTitle: '更多选项',
     quitTitle: '退出',
   },
   answerStyle: {
@@ -210,7 +212,7 @@ const zh = {
     jdRemoveTitle: '移除岗位JD',
     clear: '清空',
     clearTitle: '清空本会话对话',
-    empty: '点转录里对方那句的「⚡答」让 AI 帮你回答；或在下方随便问。答案会在这里逐条累积。',
+    empty: '鼠标移到左侧对方的发言上，点「⚡答」让 AI 直接回答；或在下方输入框随时提问。答案会显示在这里。',
     emptyKbHint: '\n\n提示：点上方「📄简历」「📋JD」导入资料（支持 docx/pdf/pptx），回答会更贴合你。',
     stop: '停',
     copy: '复制',
@@ -610,6 +612,8 @@ const zh = {
     tabKnowledge: '知识库',
     tabHealth: '服务状态',
     closeTitle: '关闭',
+    discardSettingsConfirm: '有未保存的设置修改，确定放弃这些修改并关闭吗？',
+    answerTriggerSection: '回答触发',
     thinkingLabel: '思考强度',
     thinkingHint: '仅支持思考模式的模型可以设置；「跟随默认」不会向服务商发送任何思考参数。',
     thinkingDefault: '跟随默认',
@@ -693,13 +697,13 @@ const zh = {
     streamModePerUtterance: '每句重连（默认）',
     streamModePersistent: '长连接（实验）',
     streamModeHint:
-      '默认每句话结束就结束本次连接，下一句重新建立——这是本地 872 ms 延迟的关键。长连接保持一条连接、由云端负责断句，成本更低，但可能把句子切碎，尚未实测，默认关闭。',
+      '默认每句话结束就结束本次连接，下一句重新建立——实测单句延迟更低（p50 约 0.37s）。长连接保持一条连接、由云端负责断句，实测 p50 约 0.55s、峰值约 1.35s（更慢），但长上下文下个别口语词更准；默认不启用长连接。',
     localCorrectionLabel: '本地术语纠错',
-    localCorrectionOff: '关闭（默认）',
+    localCorrectionOff: '关闭',
     localCorrectionDryRun: '只记录（不改字）',
-    localCorrectionOn: '开启',
+    localCorrectionOn: '开启（默认）',
     localCorrectionHint:
-      '用术语表的拼音比对把「非极大值移植」这类同音错字改回正确术语，纯本地、零延迟。先用「只记录」观察真实录音，误改率为 0 再开启；默认关闭。',
+      '用术语表的拼音比对把「非极大值移植」这类同音错字改回正确术语，纯本地、零延迟，默认开启。若想先核对误改情况，可先切「只记录」在真实录音上观察日志，确认无误改再保持开启。',
     glossaryLabel: '领域术语表',
     glossaryHint:
       '把知识库里的专业术语、英文缩写提前告诉识别引擎，能明显减少「Redis→瑞迪斯」这类错字，且不增加任何延迟。来源：已绑定的知识库 + 已导入的资料 + 下面的手写补充。',
@@ -847,7 +851,7 @@ const zh = {
     examWebFallback: '题库与本地模型都没把握时联网兜底',
     asyncCorrection: '异步 LLM 纠错',
     asyncCorrectionHint:
-      '每句术语相关的转录出来后，后台再让模型纠一次术语错字并改写屏幕上的气泡（不增加首字延迟，改过的气泡可一键还原）。默认关闭：每句会多一次计费调用。',
+      '每句术语相关的转录出来后，后台再让模型纠一次术语错字并改写屏幕上的气泡（不增加首字延迟，改过的气泡可一键还原）。默认开启：每句候选转录会多一次计费调用，介意费用可关闭。',
     speculativeAsk: '提前作答',
     speculativeAskHint:
       '对方一问完就发请求，如果后面接着又说了一句，就撤销并合并成一个问题重问，可省约 1.1 秒首字等待。猜错时可能多一次计费调用（最多连续撤销 2 次，已经显示出来的答案不会被撤回）。默认开启，可随时关闭。',
@@ -929,6 +933,8 @@ const en: Dict = {
     modeDual: 'Dual',
     settingsTitle: 'Settings',
     hideTitle: 'Hide window (press the hotkey to bring it back)',
+    closeHidesTitle: 'Hide window without quitting (quit from the ··· menu)',
+    moreTitle: 'More options',
     quitTitle: 'Quit',
   },
   answerStyle: {
@@ -1067,7 +1073,7 @@ const en: Dict = {
     jdRemoveTitle: 'Remove job description',
     clear: 'Clear',
     clearTitle: 'Clear this session’s answers',
-    empty: 'Hit “⚡Ans” on one of their transcript lines to have the AI answer it, or ask anything below. Answers accumulate here.',
+    empty: 'Hover a line on the left and click “⚡Ans” for an instant answer, or type a question below anytime. Answers appear here.',
     emptyKbHint:
       '\n\nTip: import your resume / the JD with “📄Resume” “📋JD” above (docx/pdf/pptx supported) for answers tailored to you.',
     stop: 'Stop',
@@ -1467,6 +1473,8 @@ const en: Dict = {
     tabKnowledge: 'Knowledge',
     tabHealth: 'Service status',
     closeTitle: 'Close',
+    discardSettingsConfirm: 'You have unsaved settings changes. Discard them and close?',
+    answerTriggerSection: 'Answering triggers',
     thinkingLabel: 'Thinking effort',
     thinkingHint:
       'Only models with a thinking mode can set this; "Follow default" sends no thinking parameters to the provider.',
@@ -1553,13 +1561,13 @@ const en: Dict = {
     streamModePerUtterance: 'Reconnect per sentence (default)',
     streamModePersistent: 'Persistent connection (experimental)',
     streamModeHint:
-      'By default each sentence ends its session and the next one reconnects — this is what gives the 872 ms local e2e. Persistent keeps one connection and lets the service endpoint sentences: cheaper, but it can split sentences and has not been measured; off by default.',
+      'Default ends the session at each sentence and reconnects on the next — measured faster per utterance (p50 ~0.37s). Persistent keeps one connection and lets the service endpoint sentences: measured slower (p50 ~0.55s, max ~1.35s), though long context helps a few spoken terms. Off (reconnect per sentence) by default.',
     localCorrectionLabel: 'Local term correction',
-    localCorrectionOff: 'Off (default)',
+    localCorrectionOff: 'Off',
     localCorrectionDryRun: 'Log only (no rewrite)',
-    localCorrectionOn: 'On',
+    localCorrectionOn: 'On (default)',
     localCorrectionHint:
-      'Uses the term list\'s pinyin to fix homophone errors (e.g. 非极大值移植 → 非极大值抑制), fully local and zero-latency. Try Log only on real audio first and turn it on once the mis-change rate is 0; off by default.',
+      'Uses the term list\'s pinyin to fix homophone errors (e.g. 非极大值移植 → 非极大值抑制), fully local and zero-latency; on by default. If unsure about mis-changes, use Log only on real audio first and check the logs before keeping On.',
     glossaryLabel: 'Domain terms',
     glossaryHint:
       'Tells the ASR engine your technical terms and abbreviations up front, which cuts “Redis → 瑞迪斯” style errors at zero added latency. Sources: the bound knowledge base, your imported documents, and the list below.',
@@ -1711,7 +1719,7 @@ const en: Dict = {
     examWebFallback: 'Web-search fallback when neither the bank nor the model is sure',
     asyncCorrection: 'Async LLM correction',
     asyncCorrectionHint:
-      'After a term-like line is transcribed, the model corrects term errors in the background and rewrites the bubble (no added latency to the answer; revised bubbles can be reverted). Off by default: one extra billed call per candidate line.',
+      'After a term-like line is transcribed, the model corrects term errors in the background and rewrites the bubble (no added latency to the answer; revised bubbles can be reverted). On by default: one extra billed call per candidate line; turn off to save cost.',
     speculativeAsk: 'Answer early',
     speculativeAskHint:
       'Sends the request the moment a question closes and retracts + re-asks it if the other side keeps talking — about 1.1 s less waiting before the first token. A wrong guess may cost one extra billed call (at most 2 retractions in a row; an answer already on screen is never withdrawn). On by default; turn it off any time.',

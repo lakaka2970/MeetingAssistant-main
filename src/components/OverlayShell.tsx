@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { useT } from '../i18n';
 
 /**
@@ -20,6 +20,21 @@ export function OverlayShell({
   children: ReactNode;
 }) {
   const t = useT();
+
+  // Esc closes the panel. Titlebar popovers (style / alpha) also close on Esc:
+  // defer one tick and skip if one of those popovers was open for this press.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setTimeout(() => {
+        if (document.querySelector('.style-pop, .alpha-pop')) return;
+        onClose();
+      }, 0);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
     <div className={`settings overlay-shell${variant ? ` ${variant}` : ''}`}>
       <header className="overlay-head">

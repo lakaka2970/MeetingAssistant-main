@@ -63,7 +63,12 @@ export function AnswerStylePopover({
         title={s.buttonTitle}
         aria-label={s.buttonTitle}
       >
-        🎚
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+          <line x1="3" y1="7" x2="21" y2="7" />
+          <circle cx="9" cy="7" r="2.4" fill="var(--btn-bg)" />
+          <line x1="3" y1="17" x2="21" y2="17" />
+          <circle cx="15" cy="17" r="2.4" fill="var(--btn-bg)" />
+        </svg>
       </button>
       {open && (
         <div className="style-pop" role="menu">

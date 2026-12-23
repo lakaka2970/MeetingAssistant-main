@@ -222,15 +222,39 @@ body {
   font-size: 12px;
   letter-spacing: 0.4px;
   color: var(--brand-text);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .titlebar-actions {
   display: flex;
   gap: 6px;
   -webkit-app-region: no-drag;
-  /* English labels run longer than Chinese — wrap instead of overflowing */
-  flex-wrap: wrap;
+  /* Never wrap: wrapping split — and ✕ onto a second row at narrow widths.
+     The brand text hides below 860px instead so every control stays on row 1. */
+  flex-wrap: nowrap;
+  align-items: center;
+  flex-shrink: 0;
   justify-content: flex-end;
+}
+
+@media (max-width: 860px) {
+  .brand {
+    display: none;
+  }
+}
+
+.win-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.tb-sep {
+  height: 1px;
+  background: var(--border-1);
+  margin: 3px 4px;
 }
 
 .btn {
@@ -333,6 +357,10 @@ body {
   flex-shrink: 0;
 }
 
+.btn-icon.btn-on {
+  color: var(--on-text);
+}
+
 .tb-menu-wrap {
   position: relative;
   -webkit-app-region: no-drag;
@@ -347,8 +375,8 @@ body {
   flex-direction: column;
   gap: 2px;
   padding: 4px;
-  background: var(--surface);
-  border: 1px solid var(--border-1);
+  background: var(--popup-bg);
+  border: 1px solid var(--popup-border);
   border-radius: 8px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
   z-index: 40;
@@ -568,6 +596,10 @@ body {
 .rail-bubble-role {
   font-size: 9px;
   color: var(--text-faint);
+  /* reserve an 18px row so the hover action buttons sit in THIS row on the
+     right, never overlapping the bubble's first line of text */
+  min-height: 18px;
+  line-height: 17px;
   margin-bottom: 1px;
 }
 
@@ -593,13 +625,19 @@ body {
 .rail-bubble-btns {
   position: absolute;
   top: 3px;
-  right: 3px;
+  right: 4px;
   display: none;
   gap: 3px;
-  padding: 1px 2px;
+  padding: 0 2px;
   border: 1px solid var(--popup-border);
-  border-radius: 6px;
+  border-radius: 5px;
   background: var(--popup-bg);
+}
+
+.rail-bubble-btns .rail-btn {
+  font-size: 10px;
+  line-height: 14px;
+  padding: 0 4px;
 }
 
 /* keyboard users get the same bar: the buttons are focusable, so the hover rule
@@ -1296,11 +1334,14 @@ body {
 
 /* ---------- settings ---------- */
 .settings {
-  padding: 12px;
-  background: var(--settings-bg);
+  /* In-window panels fill the space between titlebar and status bar instead
+     of squeezing the answer pane into a 60vh strip (the shell is hidden by App
+     while a panel is open). Solid background so nothing shows through. */
+  padding: 0 12px 12px;
+  background: rgb(var(--app-bg-rgb));
   border-bottom: 1px solid var(--border-1);
-  flex-shrink: 0;
-  max-height: 60vh;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -1312,11 +1353,21 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  /* cancel the .settings padding so the bar spans the panel edge-to-edge */
-  margin: -12px -12px 8px;
-  padding: 8px 12px;
-  background: var(--settings-bg);
+  /* no negative top margin: -12px broke sticky top:0 by 12px and let the first
+     row slide into the gap; top padding was moved to .overlay-head itself */
+  margin: 0 -12px 8px;
+  padding: 10px 12px;
+  background: rgb(var(--app-bg-rgb));
   border-bottom: 1px solid var(--border-1);
+}
+
+.settings-commit-bar {
+  position: sticky;
+  bottom: -12px;
+  z-index: 6;
+  background: rgb(var(--app-bg-rgb));
+  padding: 8px 0 12px;
+  border-top: 1px solid var(--border-1);
 }
 
 .overlay-title {

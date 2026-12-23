@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   AnswerLang,
   AsrLanguage,
@@ -753,7 +753,29 @@ export function useSettingsDraft(
     { id: 'general', label: t.settings.tabGeneral },
   ];
 
+  // Unsaved-changes guard: compare every user-editable draft field (and typed
+  // key inputs) against the values the draft was seeded with. UI-only state
+  // (errors, test progress, devices) is deliberately excluded.
+  const draftSnapshot = {
+    baseUrl, model, answerLang, llmThinking, thinkingByPreset, language, hotkey,
+    visionBaseUrl, visionModel, visionProxy, ocrPrefilter, asrBackend, strategy, moonshine,
+    streamMode, localCorrection, glossaryOn, glossaryManual, cloudBaseUrl, cloudModel,
+    rtBaseUrl, rtModel, rtLocalModel, hotkeyShot, hotkeyAnswer, examHotkeyOpen, examHotkeyAsk,
+    examPreferOcr, examWebFallback, speculativeAsk, asyncCorrection, autoLaunch, displayBackend,
+    fontScale, theme, panelAlpha, uiLang, themDeviceId, micDeviceId, captureBackend,
+    uAuto, uBase, uInstall, cOn, cHttps, cTranscript, cAnswers, cShot, cPhoneOnly, cPort, cControl,
+    routeEnabled, routeCoding, routeQuality, routeFallback,
+    wsEnabled, wsProvider, wsMax,
+    keys: [
+      llmKey.value, visionKey.value, cloudKey.value, rtKey.value,
+      routeCodingKey.value, routeQualityKey.value, routeFallbackKey.value, wsKey.value,
+    ],
+  };
+  const baselineRef = useRef(draftSnapshot);
+  const dirty = JSON.stringify(draftSnapshot) !== JSON.stringify(baselineRef.current);
+
   return {
+    dirty,
     t,
     settings,
     live,

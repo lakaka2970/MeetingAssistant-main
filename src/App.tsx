@@ -1343,7 +1343,6 @@ export function App() {
 
       {openPanel?.view === 'settings' && settings && (
         <SettingsPanel
-          key={`${openPanel.tab}:${openPanel.section ?? ''}`}
           settings={settings}
           initialTab={openPanel.tab}
           initialSection={openPanel.section}
@@ -1368,7 +1367,14 @@ export function App() {
 
       <div
         className="prompt-shell"
-        style={{ '--rail-split': String(settings?.ui.railSplit ?? RAIL_SPLIT_DEFAULT) } as CSSProperties}
+        style={
+          {
+            '--rail-split': String(settings?.ui.railSplit ?? RAIL_SPLIT_DEFAULT),
+            // keep mounted (preserves composer/scroll state) but yield the space
+            // to the full-height panel so it never squeezes answers into 60vh
+            ...(openPanel ? { display: 'none' } : {}),
+          } as CSSProperties
+        }
       >
         <TranscriptRail
           segments={segments}

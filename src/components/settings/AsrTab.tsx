@@ -81,18 +81,6 @@ export function AsrTab({ d }: { d: SettingsDraft }) {
             <span className="settings-inline-hint">{t.settings.streamModeHint}</span>
           </div>
           <div className="settings-row">
-            <label>{t.settings.localCorrectionLabel}</label>
-            <select
-              value={d.localCorrection}
-              onChange={(e) => d.setLocalCorrection(e.target.value as typeof d.localCorrection)}
-            >
-              <option value="off">{t.settings.localCorrectionOff}</option>
-              <option value="dry-run">{t.settings.localCorrectionDryRun}</option>
-              <option value="on">{t.settings.localCorrectionOn}</option>
-            </select>
-            <span className="settings-inline-hint">{t.settings.localCorrectionHint}</span>
-          </div>
-          <div className="settings-row">
             <label>{t.settings.glossaryLabel}</label>
             <select
               value={d.glossaryOn ? 'on' : 'off'}
@@ -140,6 +128,33 @@ export function AsrTab({ d }: { d: SettingsDraft }) {
           {d.keyRow(t.settings.cloudApiKey, d.cloudKey, 'asr-cloud', d.cloudTarget())}
         </>
       )}
+      {/* Both transcript corrections run on the worker/main output of EVERY ASR
+          backend (incl. cloud-realtime), so they must stay outside the
+          local-only conditional above and live together on this tab. */}
+      <div className="settings-row">
+        <label>{t.settings.localCorrectionLabel}</label>
+        <select
+          value={d.localCorrection}
+          onChange={(e) => d.setLocalCorrection(e.target.value as typeof d.localCorrection)}
+        >
+          <option value="off">{t.settings.localCorrectionOff}</option>
+          <option value="dry-run">{t.settings.localCorrectionDryRun}</option>
+          <option value="on">{t.settings.localCorrectionOn}</option>
+        </select>
+        <span className="settings-inline-hint">{t.settings.localCorrectionHint}</span>
+      </div>
+      <div className="settings-row">
+        <label>
+          <input
+            type="checkbox"
+            checked={d.asyncCorrection}
+            onChange={(e) => d.setAsyncCorrection(e.target.checked)}
+          />{' '}
+          {t.settings.asyncCorrection}
+        </label>
+        <span className="settings-inline-hint">{t.settings.asyncCorrectionHint}</span>
+      </div>
+
       <div className="settings-row">
         <label>{t.settings.asrLanguage}</label>
         <select value={d.language} onChange={(e) => d.setLanguage(e.target.value as AsrLanguage)}>

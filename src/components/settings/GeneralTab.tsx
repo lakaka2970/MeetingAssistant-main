@@ -88,6 +88,18 @@ export function GeneralTab({
         </div>
       )}
       <div className="settings-row">
+        <label>{t.settings.autoLaunch}</label>
+        <select
+          value={d.autoLaunch ? 'on' : 'off'}
+          onChange={(e) => d.setAutoLaunch(e.target.value === 'on')}
+        >
+          <option value="off">{t.settings.autoLaunchOff}</option>
+          <option value="on">{t.settings.autoLaunchOn}</option>
+        </select>
+        <span className="settings-inline-hint">{t.settings.autoLaunchHint}</span>
+      </div>
+
+      <div className="settings-row">
         <label>{t.settings.hotkeyToggle}</label>
         <input value={d.hotkey} onChange={(e) => d.setHotkey(e.target.value)} spellCheck={false} />
       </div>
@@ -110,6 +122,20 @@ export function GeneralTab({
       {d.hotkeyError && (
         <div className="settings-warn">{t.settings.hotkeyInvalid(d.hotkeyError)}</div>
       )}
+
+      <div className="settings-section">{t.settings.answerTriggerSection}</div>
+      {/* answers early and retracts the request if the interviewer keeps talking */}
+      <div className="settings-row">
+        <label>
+          <input
+            type="checkbox"
+            checked={d.speculativeAsk}
+            onChange={(e) => d.setSpeculativeAsk(e.target.checked)}
+          />{' '}
+          {t.settings.speculativeAsk}
+        </label>
+        <span className="settings-inline-hint">{t.settings.speculativeAskHint}</span>
+      </div>
 
       <div className="settings-section">{t.settings.examSection}</div>
       <div className="settings-hint">{t.settings.examHint}</div>
@@ -149,45 +175,6 @@ export function GeneralTab({
           />{' '}
           {t.settings.examWebFallback}
         </label>
-      </div>
-
-      {/* experimental, off by default: it answers early and retracts the request
-          if the interviewer keeps talking, so a wrong guess costs a call */}
-      <div className="settings-row">
-        <label>
-          <input
-            type="checkbox"
-            checked={d.speculativeAsk}
-            onChange={(e) => d.setSpeculativeAsk(e.target.checked)}
-          />{' '}
-          {t.settings.speculativeAsk}
-        </label>
-        <span className="settings-inline-hint">{t.settings.speculativeAskHint}</span>
-      </div>
-
-      {/* P2: async LLM correction of transcript bubbles; off by default */}
-      <div className="settings-row">
-        <label>
-          <input
-            type="checkbox"
-            checked={d.asyncCorrection}
-            onChange={(e) => d.setAsyncCorrection(e.target.checked)}
-          />{' '}
-          {t.settings.asyncCorrection}
-        </label>
-        <span className="settings-inline-hint">{t.settings.asyncCorrectionHint}</span>
-      </div>
-
-      <div className="settings-row">
-        <label>{t.settings.autoLaunch}</label>
-        <select
-          value={d.autoLaunch ? 'on' : 'off'}
-          onChange={(e) => d.setAutoLaunch(e.target.value === 'on')}
-        >
-          <option value="off">{t.settings.autoLaunchOff}</option>
-          <option value="on">{t.settings.autoLaunchOn}</option>
-        </select>
-        <span className="settings-inline-hint">{t.settings.autoLaunchHint}</span>
       </div>
 
       {/* Wayland offers no global-shortcut grab, so this pick decides whether

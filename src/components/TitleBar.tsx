@@ -1,9 +1,67 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useT } from '../i18n';
 import { AnswerStylePopover, type AnswerStylePick } from './prompt/AnswerStylePopover';
 import { PanelAlphaPopover } from './PanelAlphaPopover';
 import type { AnswerExpertise, AnswerRichness } from '../../shared/answerStyle';
 import type { AnswerPersona } from '../../shared/personas';
+
+type IconName = 'bolt' | 'eye' | 'mic' | 'shield' | 'book' | 'gear' | 'dots';
+
+/**
+ * Crisp stroke SVG icons instead of emoji. On Windows emoji fallback rendered
+ * 🎚 as a near-invisible hairline and 📚 as a muddy colour square.
+ */
+function Icon({ name }: { name: IconName }) {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {name === 'bolt' && <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />}
+      {name === 'eye' && (
+        <>
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+          <circle cx="12" cy="12" r="3" />
+        </>
+      )}
+      {name === 'mic' && (
+        <>
+          <rect x="9" y="2" width="6" height="11" rx="3" />
+          <path d="M5.5 10.5a6.5 6.5 0 0013 0" />
+          <line x1="12" y1="17" x2="12" y2="21" />
+          <line x1="8.5" y1="21" x2="15.5" y2="21" />
+        </>
+      )}
+      {name === 'shield' && <path d="M12 3l7.5 3v5.5c0 4.5-3.2 7.8-7.5 9.5-4.3-1.7-7.5-5-7.5-9.5V6L12 3z" />}
+      {name === 'book' && (
+        <>
+          <path d="M4 19.5A2.5 2.5 0 016.5 17H20V4H6.5A2.5 2.5 0 004 6.5v13z" />
+          <path d="M4 19.5A2.5 2.5 0 006.5 22H20v-5" />
+        </>
+      )}
+      {name === 'gear' && (
+        <>
+          <circle cx="12" cy="12" r="3.2" />
+          <path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z" />
+        </>
+      )}
+      {name === 'dots' && (
+        <>
+          <circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none" />
+          <circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none" />
+          <circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none" />
+        </>
+      )}
+    </svg>
+  );
+}
 
 /**
  * The window bar, grouped by what the user actually does mid-session:
@@ -111,13 +169,20 @@ export function TitleBar({
     const off = (e: MouseEvent) => {
       if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
     };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
     // pointerdown fires before a click on a menu button would be lost — the
     // items below close the menu themselves
     document.addEventListener('pointerdown', off);
-    return () => document.removeEventListener('pointerdown', off);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('pointerdown', off);
+      document.removeEventListener('keydown', esc);
+    };
   }, [menuOpen]);
 
-  const icon = (label: string, tip: string, onClick: () => void, on = false, live = false) => (
+  const icon = (label: ReactNode, tip: string, onClick: () => void, on = false, live = false) => (
     <button
       className={`btn btn-icon${on ? ' btn-on' : ''}${live ? ' btn-live' : ''}`}
       onClick={onClick}
@@ -188,8 +253,8 @@ export function TitleBar({
           </button>
         </div>
 
-        {icon('⚡', t.titlebar.continuousTitle, onToggleContinuous, continuous)}
-        {icon('👁', t.titlebar.modelTitle, onToggleModel, visionOn)}
+        {icon(<Icon name="bolt" />, t.titlebar.continuousTitle, onToggleContinuous, continuous)}
+        {icon(<Icon name="eye" />, t.titlebar.modelTitle, onToggleModel, visionOn)}
         <button
           className="btn btn-icon"
           onClick={onToggleAnswerLang}
@@ -198,7 +263,7 @@ export function TitleBar({
         >
           {answerLangEn ? 'EN' : '中'}
         </button>
-        {icon('🎤', t.titlebar.micTitle, onToggleMic, false, micActive)}
+        {icon(<Icon name="mic" />, t.titlebar.micTitle, onToggleMic, false, micActive)}
         {micActive && mics.length > 0 && (
           <select
             className="mic-select"
@@ -215,7 +280,7 @@ export function TitleBar({
           </select>
         )}
         {icon(
-          '🕶',
+          <Icon name="shield" />,
           window.mc.platform === 'darwin'
             ? t.titlebar.stealthMacTitle
             : window.mc.platform === 'linux'
@@ -243,10 +308,10 @@ export function TitleBar({
             onCommit={onCommitPanelAlpha}
           />
         )}
-        {icon('📚', t.knowledge.title, onOpenKnowledge)}
-        {icon('⚙', t.titlebar.settingsTitle, onOpenSettings)}
+        {icon(<Icon name="book" />, t.knowledge.title, onOpenKnowledge)}
+        {icon(<Icon name="gear" />, t.titlebar.settingsTitle, onOpenSettings)}
         <div className="tb-menu-wrap" ref={menuRef}>
-          {icon('⋯', '···', () => setMenuOpen((v) => !v), menuOpen)}
+          {icon(<Icon name="dots" />, t.titlebar.moreTitle, () => setMenuOpen((v) => !v), menuOpen)}
           {menuOpen && (
             <div className="tb-menu" role="menu">
               {item(`${t.titlebar.hudTitle} · ${showHud ? 'ON' : 'OFF'}`, onToggleHud, showHud)}
@@ -254,15 +319,26 @@ export function TitleBar({
               {item(t.diagnostics.title, onOpenDiagnostics)}
               {item(t.help.title, onOpenHelp)}
               {item(t.settings.rerunWizard, onRerunWizard)}
+              <div className="tb-sep" />
+              {item(t.titlebar.quitTitle, onQuit)}
             </div>
           )}
         </div>
-        <button className="btn btn-icon" onClick={onHide} title={t.titlebar.hideTitle} aria-label={t.titlebar.hideTitle}>
-          —
-        </button>
-        <button className="btn btn-icon btn-close" onClick={onQuit} title={t.titlebar.quitTitle} aria-label={t.titlebar.quitTitle}>
-          ✕
-        </button>
+        <div className="win-controls">
+          <button className="btn btn-icon" onClick={onHide} title={t.titlebar.hideTitle} aria-label={t.titlebar.hideTitle}>
+            —
+          </button>
+          {/* ✕ used to quit the whole app mid-interview; window ✕ now hides
+              like other desktop apps, with full quit in the ⋯ menu */}
+          <button
+            className="btn btn-icon btn-close"
+            onClick={onHide}
+            title={t.titlebar.closeHidesTitle}
+            aria-label={t.titlebar.closeHidesTitle}
+          >
+            ✕
+          </button>
+        </div>
       </div>
     </header>
   );

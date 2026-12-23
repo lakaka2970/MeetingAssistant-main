@@ -52,7 +52,10 @@ export function PanelAlphaPopover({
         title={s.buttonTitle}
         aria-label={s.buttonTitle}
       >
-        ◐
+        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M12 3.5a8.5 8.5 0 010 17z" fill="currentColor" />
+        </svg>
       </button>
       {open && (
         <div className="style-pop" role="menu">

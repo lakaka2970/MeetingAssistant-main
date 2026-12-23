@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { PublicSettings, UpdaterView } from '../../shared/protocol';
 import type { ServiceHealthReport } from '../../shared/healthState';
 import { OverlayShell } from './OverlayShell';
@@ -70,8 +70,21 @@ export function SettingsPanel({
   const isDraftTab = DRAFT_TABS.includes(tab) && !section;
   const noop = () => {};
 
+  // External tab buttons (⚙ / 📚 / status chips) change initialTab while this
+  // panel stays mounted — follow them WITHOUT remounting so unsaved draft edits
+  // are not lost (App no longer gives SettingsPanel a per-tab key).
+  useEffect(() => {
+    setSection(initialSection);
+    setTab(initialTab);
+  }, [initialTab, initialSection]);
+
+  const requestClose = () => {
+    if (d.dirty && !window.confirm(d.t.settings.discardSettingsConfirm)) return;
+    onClose();
+  };
+
   return (
-    <OverlayShell title={d.t.titlebar.settingsTitle} onClose={onClose} variant="settings-hub">
+    <OverlayShell title={d.t.titlebar.settingsTitle} onClose={requestClose} variant="settings-hub">
       <div className="settings-tabs" role="tablist">
         {d.TABS.map((tb) => (
           <button
@@ -154,11 +167,11 @@ export function SettingsPanel({
       )}
 
       {isDraftTab && (
-        <div className="settings-actions">
+        <div className="settings-actions settings-commit-bar">
           <button className="btn btn-primary" onClick={d.requestSave} disabled={d.saving}>
             {d.saving ? d.t.settings.saving : d.t.settings.save}
           </button>
-          <button className="btn" onClick={onClose}>
+          <button className="btn" onClick={requestClose}>
             {d.t.settings.cancel}
           </button>
         </div>
