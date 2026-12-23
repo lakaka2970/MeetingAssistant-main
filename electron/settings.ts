@@ -99,9 +99,10 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       // `speculativeAskMigrated` lets an existing profile that never chose keep
       // this value while a profile that DID choose keeps its own.
       speculativeAsk: true,
-      // P2: async LLM correction of the transcript. Off by default — it costs
-      // one extra call per term-like line and visibly rewrites bubbles.
-      asyncCorrection: false,
+      // P2: async LLM correction of the transcript. On by default (user decision
+      // 2026-12-23): it costs one extra call per term-like line and visibly
+      // rewrites bubbles, so the UI keeps a one-click off switch.
+      asyncCorrection: true,
       personas: [],
       activePersonaId: '',
       // upgrade P1: routing off by default — single provider stays the zero-
@@ -128,9 +129,10 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       // every VAD utterance. Off until measured — the per-utterance finalize is
       // what produced the 872–882 ms local e2e (guide §5.2).
       streamMode: 'per-utterance',
-      // P1-2: local pinyin correction. Off until a dry-run shows zero
-      // mis-changes on real audio (guide §7.5).
-      localCorrection: 'off',
+      // P1-2: local pinyin correction. On by default (user decision 2026-12-23);
+      // 'dry-run' logs what it WOULD change without touching the text, which is
+      // the safe way to audit mis-changes before trusting it.
+      localCorrection: 'on',
       // P1-1: domain terms cost no latency and fix exactly the errors a later
       // correction pass would have to risk fixing; on by default.
       glossary: { enabled: true, manual: [], vocabularyId: '' },
@@ -348,7 +350,7 @@ export function mergeSettingsWithDefaults(
       ...llm,
       answerRichness: isRichness(richness) ? richness : defaults.llm.answerRichness,
       answerExpertise: isExpertise(expertise) ? expertise : defaults.llm.answerExpertise,
-      asyncCorrection: raw.llm?.asyncCorrection === true,
+      asyncCorrection: raw.llm?.asyncCorrection ?? defaults.llm.asyncCorrection,
       personas: personas === undefined ? llm.personas : sanitizePersonas(personas),
       routing: {
         ...dr,
@@ -374,7 +376,7 @@ export function mergeSettingsWithDefaults(
       streamMode: raw.asr?.streamMode === 'persistent' ? 'persistent' : 'per-utterance',
       localCorrection: isLocalCorrectionMode(raw.asr?.localCorrection)
         ? raw.asr!.localCorrection!
-        : 'off',
+        : defaults.asr.localCorrection,
       // the term list is user text from disk: sanitized on the way in, exactly
       // like personas, because it reaches a provider request verbatim
       glossary: {
@@ -700,7 +702,7 @@ export class SettingsStore {
         rest.streamMode = rest.streamMode === 'persistent' ? 'persistent' : 'per-utterance';
       }
       if (rest.localCorrection !== undefined && !isLocalCorrectionMode(rest.localCorrection)) {
-        rest.localCorrection = 'off';
+        rest.localCorrection = defaultSettings().asr.localCorrection;
       }
       Object.assign(this.data.asr, stripUndefined(rest));
       if (localRealtime) {
@@ -842,7 +844,7 @@ export class SettingsStore {
         answerRichness: d.llm.answerRichness ?? DEFAULT_RICHNESS,
         answerExpertise: d.llm.answerExpertise ?? DEFAULT_EXPERTISE,
         speculativeAsk: !!d.llm.speculativeAsk,
-        asyncCorrection: d.llm.asyncCorrection === true,
+        asyncCorrection: d.llm.asyncCorrection !== false,
         personas: d.llm.personas ?? [],
         activePersonaId: d.llm.activePersonaId ?? '',
         promptPersona: d.llm.promptPersona,
@@ -894,7 +896,7 @@ export class SettingsStore {
         strategy: d.asr.strategy ?? 'balanced',
         moonshineEnabled: !!d.asr.moonshineEnabled,
         streamMode: d.asr.streamMode === 'persistent' ? 'persistent' : 'per-utterance',
-        localCorrection: isLocalCorrectionMode(d.asr.localCorrection) ? d.asr.localCorrection : 'off',
+        localCorrection: isLocalCorrectionMode(d.asr.localCorrection) ? d.asr.localCorrection : 'on',
         glossary: {
           enabled: d.asr.glossary?.enabled !== false,
           manual: d.asr.glossary?.manual ?? [],

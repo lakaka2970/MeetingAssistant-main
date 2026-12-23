@@ -445,15 +445,17 @@ describe('SettingsStore', () => {
     expect(s2.getPublic().asr.localRealtime.model).toBe('paraformer-zh-streaming');
   });
 
-  it('P2: defaults llm.asyncCorrection off and round-trips an explicit true', () => {
+  it('P2: defaults llm.asyncCorrection on and round-trips an explicit false', () => {
     const s = new SettingsStore(file, fakeCipher);
-    expect(s.data.llm.asyncCorrection).toBe(false);
-    expect(s.getPublic().llm.asyncCorrection).toBe(false);
+    expect(s.data.llm.asyncCorrection).toBe(true);
+    expect(s.getPublic().llm.asyncCorrection).toBe(true);
 
-    s.applyPatch({ llm: { asyncCorrection: true } });
+    // an explicit off must survive a reload — the default only applies to a
+    // profile that never chose
+    s.applyPatch({ llm: { asyncCorrection: false } });
     const s2 = new SettingsStore(file, fakeCipher);
-    expect(s2.data.llm.asyncCorrection).toBe(true);
-    expect(s2.getPublic().llm.asyncCorrection).toBe(true);
+    expect(s2.data.llm.asyncCorrection).toBe(false);
+    expect(s2.getPublic().llm.asyncCorrection).toBe(false);
   });
 
   it('P0-2: defaults asr.streamMode to per-utterance and only accepts the exact persistent string', () => {
@@ -473,23 +475,25 @@ describe('SettingsStore', () => {
     expect(s2.getPublic().asr.streamMode).toBe('persistent');
   });
 
-  it('P1-2: defaults asr.localCorrection to off and only accepts the three modes', () => {
+  it('P1-2: defaults asr.localCorrection to on and only accepts the three modes', () => {
     const s = new SettingsStore(file, fakeCipher);
-    expect(s.data.asr.localCorrection).toBe('off');
-    expect(s.getPublic().asr.localCorrection).toBe('off');
+    expect(s.data.asr.localCorrection).toBe('on');
+    expect(s.getPublic().asr.localCorrection).toBe('on');
 
+    // a hand-edited file must not silently switch the engine's behaviour
     writeFileSync(file, JSON.stringify({ version: 2, asr: { localCorrection: 'ON' } }), 'utf8');
     const odd = new SettingsStore(file, fakeCipher);
-    expect(odd.data.asr.localCorrection).toBe('off');
+    expect(odd.data.asr.localCorrection).toBe('on');
 
     odd.applyPatch({ asr: { localCorrection: 'dry-run' } });
     const s2 = new SettingsStore(file, fakeCipher);
     expect(s2.data.asr.localCorrection).toBe('dry-run');
     expect(s2.getPublic().asr.localCorrection).toBe('dry-run');
 
-    // an invalid runtime value must fall back instead of being stored verbatim
+    // an invalid runtime value must fall back to the default instead of being
+    // stored verbatim
     s2.applyPatch({ asr: { localCorrection: 'yes' as never } });
-    expect(s2.data.asr.localCorrection).toBe('off');
+    expect(s2.data.asr.localCorrection).toBe('on');
   });
 
   it('stores a nested cloud ASR provider + key, round-trips, and never leaks it', () => {
