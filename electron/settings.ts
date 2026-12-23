@@ -90,9 +90,15 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       thinking: 'off',
       answerRichness: DEFAULT_RICHNESS,
       answerExpertise: DEFAULT_EXPERTISE,
-      // draft: speculative answering retracts a request when it guessed wrong,
-      // which can cost a billed call — off until the user turns it on
-      speculativeAsk: false,
+      // Speculative answering (shared/speculativeAsk.ts): answer the moment a
+      // line closes instead of waiting out the 1100 ms collapse window, and
+      // retract if the next line turns out to continue it. Measured, the wait
+      // buys certainty at the price of the whole user-visible delay; a wrong
+      // guess costs one discarded call, bounded by SPEC_MAX_RETRACTS and never
+      // applied to an answer already on screen. On by default since v1.0.4 —
+      // `speculativeAskMigrated` lets an existing profile that never chose keep
+      // this value while a profile that DID choose keeps its own.
+      speculativeAsk: true,
       personas: [],
       activePersonaId: '',
       // upgrade P1: routing off by default — single provider stays the zero-
@@ -285,14 +291,31 @@ function withRetiredModels<T extends { baseUrl?: string; model?: string }>(
 /**
  * Per-section spread merge against the defaults. Unknown keys in the stored
  * file survive (forward compatibility); missing ones get the default.
+ *
+ * Exported for unit tests of the one-shot migrations; every caller inside this
+ * module goes through it too, so a migration can never apply on one path and be
+ * skipped on another.
  */
-function mergeWithDefaults(raw: Partial<SettingsFile>, defaults: SettingsFile): SettingsFile {
+export function mergeSettingsWithDefaults(
+  raw: Partial<SettingsFile>,
+  defaults: SettingsFile,
+): SettingsFile {
   const dr = defaults.llm.routing ?? { enabled: false, byKind: {}, fallbackChain: [] as string[] };
   const byKind: Record<string, string> = { ...dr.byKind, ...raw.llm?.routing?.byKind };
   for (const [kind, id] of Object.entries(byKind)) {
     if (RETIRED_PRESET_IDS[id]) byKind[kind] = RETIRED_PRESET_IDS[id];
   }
   const llm = withRetiredModels({ ...defaults.llm, ...raw.llm });
+  // One-shot: a file written before v1.0.4 carries `speculativeAsk: false`
+  // because that WAS the default, not because the user picked it. With no
+  // marker, take the new default and stamp the marker so the next choice is
+  // honoured; with the marker, the stored value is the user's answer. A file
+  // with no `llm` section at all already lands on the default — stamping it
+  // would record a decision nobody made.
+  if (raw.llm && raw.llm.speculativeAskMigrated !== true) {
+    llm.speculativeAsk = defaults.llm.speculativeAsk;
+    llm.speculativeAskMigrated = true;
+  }
   // The ladder and the persona library arrive from the same untrusted place as
   // every other stored key, but their readers are main, not the renderer: an
   // off-ladder rung throws inside the prompt builder on every answer, and an
@@ -382,7 +405,7 @@ export function migrateSettingsV1ToV2(
     throw new Error('settings: v1 payload is not a JSON object');
   }
   const raw = v1 as Partial<SettingsFile>;
-  const next = mergeWithDefaults(raw, defaultSettings(platform));
+  const next = mergeSettingsWithDefaults(raw, defaultSettings(platform));
 
   // existing users are grandfathered past the wizard; keep any progress fields
   // a re-run may already have written. `migratedFromV1` is what lets the main
@@ -424,6 +447,8 @@ export class SettingsStore {
   data: SettingsFile;
   /** true when this boot upgraded a v1 file (main logs it once) */
   readonly migratedFromV1: boolean = false;
+  /** true when this boot applied a v2-era one-shot default change */
+  readonly migratedDefaults: boolean = false;
   /** raw v1 text kept until the first v2 save writes settings.json.bak */
   private pendingBackup: string | null = null;
 
@@ -436,7 +461,8 @@ export class SettingsStore {
     const loaded = this.loadFromDisk();
     this.data = loaded.data;
     this.migratedFromV1 = loaded.migrated;
-    if (loaded.migrated) {
+    this.migratedDefaults = loaded.defaultsMigrated;
+    if (loaded.migrated || loaded.defaultsMigrated) {
       // persist eagerly so the .bak escape hatch exists immediately; a failure
       // here (read-only dir) must never take the app down
       try {
@@ -447,9 +473,9 @@ export class SettingsStore {
     }
   }
 
-  private loadFromDisk(): { data: SettingsFile; migrated: boolean } {
+  private loadFromDisk(): { data: SettingsFile; migrated: boolean; defaultsMigrated: boolean } {
     const defaults = defaultSettings();
-    if (!existsSync(this.filePath)) return { data: defaults, migrated: false };
+    if (!existsSync(this.filePath)) return { data: defaults, migrated: false, defaultsMigrated: false };
 
     let text: string;
     let raw: unknown;
@@ -459,12 +485,19 @@ export class SettingsStore {
     } catch (e) {
       // corrupt or unreadable: boot with defaults and leave the file ALONE
       console.warn('[settings] failed to load, using defaults:', (e as Error).message);
-      return { data: defaults, migrated: false };
+      return { data: defaults, migrated: false, defaultsMigrated: false };
     }
 
     const version = (raw as { version?: unknown } | null)?.version;
     if (version === 2) {
-      return { data: mergeWithDefaults(raw as Partial<SettingsFile>, defaults), migrated: false };
+      const r = raw as Partial<SettingsFile>;
+      const data = mergeSettingsWithDefaults(r, defaults);
+      // A v2 file that predates a one-shot default change must have the marker
+      // written now, whether or not the value actually changed: the marker is
+      // what ends the migration. Reporting only differences left a profile that
+      // happened to store `true` re-evaluating the branch on every boot.
+      const defaultsMigrated = !!r.llm && r.llm.speculativeAskMigrated !== true;
+      return { data, migrated: false, defaultsMigrated };
     }
 
     // anything older (v1, or a file written before `version` existed)
@@ -472,10 +505,10 @@ export class SettingsStore {
       const data = migrateSettingsV1ToV2(raw);
       this.pendingBackup = text;
       console.log(`[settings] migrated settings.json v${String(version ?? 1)} -> v2`);
-      return { data, migrated: true };
+      return { data, migrated: true, defaultsMigrated: false };
     } catch (e) {
       console.warn('[settings] migration failed, using defaults:', (e as Error).message);
-      return { data: defaults, migrated: false };
+      return { data: defaults, migrated: false, defaultsMigrated: false };
     }
   }
 
@@ -564,6 +597,9 @@ export class SettingsStore {
           : DEFAULT_EXPERTISE;
       }
       Object.assign(this.data.llm, stripUndefined(rest));
+      // A saved toggle IS the user's answer — stamp the one-shot marker so a
+      // later default change can never overwrite it.
+      if (patch.llm.speculativeAsk !== undefined) this.data.llm.speculativeAskMigrated = true;
       // the library is whole-list-replaced and trimmed here, so the renderer
       // can never store more than the prompt budget by patching directly
       if (personas !== undefined) this.data.llm.personas = sanitizePersonas(personas);

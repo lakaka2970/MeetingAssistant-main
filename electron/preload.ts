@@ -33,6 +33,7 @@ import {
   type UpdaterAction,
   type UpdaterView,
 } from '../shared/protocol';
+import type { SpecAskStats } from '../shared/specAskStats';
 
 export interface McApi {
   readonly platform: NodeJS.Platform;
@@ -118,6 +119,9 @@ export interface McApi {
   /** plaintext support report, built locally on request. Contains no keys, no
    * transcripts and no knowledge-base text — safe to paste into an issue. */
   getDiagnostics(): Promise<string>;
+  /** P0-1: push the speculative-ask counters so the support report can show
+   * fired / retract-rate. Aggregate counts only — no question text. */
+  reportSpecAskStats(stats: SpecAskStats): void;
   /** reveal the app data folder (settings, sessions, knowledge) */
   openLogsFolder(): Promise<boolean>;
   // ---- upgrade P0: RAG knowledge layers + L2 notes ----
@@ -271,6 +275,7 @@ const api: McApi = {
   getAppInfo: () => ipcRenderer.invoke(IPC.appGetInfo),
   providerTest: (req) => ipcRenderer.invoke(IPC.providerTest, req),
   getDiagnostics: () => ipcRenderer.invoke(IPC.diagnosticsGet),
+  reportSpecAskStats: (s) => ipcRenderer.send(IPC.specAskStats, s),
   openLogsFolder: () => ipcRenderer.invoke(IPC.logsOpenFolder),
   ragStatus: () => ipcRenderer.invoke(IPC.ragStatus),
   ragSearch: (p) => ipcRenderer.invoke(IPC.ragSearch, p),

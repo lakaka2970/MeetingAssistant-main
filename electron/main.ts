@@ -77,6 +77,7 @@ import { parseCheckOutput, shouldRunCheck } from '../shared/answerCheck';
 import { buildPersonaBlock, defaultPersona, parsePersona } from '../shared/persona';
 import { GATE_TIMEOUT_MS, gateMessages, heuristic, parseVerdict, GateMemory } from '../shared/questionGate';
 import { decideShotWeb, shouldRaiseLocalExamWindow } from '../shared/shotWeb';
+import type { SpecAskStats } from '../shared/specAskStats';
 import type {
   CompanionState,
   ExamAskPayload,
@@ -1633,6 +1634,8 @@ function bootstrap(): void {
     // last-known capture lifecycle, for the diagnostics report only
     let lastCaptureStartedAt: string | undefined;
     let lastCaptureStoppedAt: string | undefined;
+    /** P0-1: latest speculative-ask counters pushed by the renderer */
+    let lastSpecAskStats: SpecAskStats | undefined;
 
   ipcMain.on(IPC.captureStarted, () => {
     console.log('[main] capture started');
@@ -1825,6 +1828,14 @@ function bootstrap(): void {
       },
     );
 
+    // P0-1: the counters that justify the speculative-ask default. The renderer
+    // applies planAsk, so it is the only place that sees fired/replaced; this
+    // handler just remembers the latest snapshot for the report. Clamped in the
+    // report builder, so a garbage payload can never corrupt a support file.
+    ipcMain.on(IPC.specAskStats, (_e, stats: unknown) => {
+      if (stats && typeof stats === 'object') lastSpecAskStats = stats as SpecAskStats;
+    });
+
     // ---- local diagnostics (Phase 3) ----
     // Purely local: built on request, returned to the renderer for the user to
     // copy. Nothing is uploaded, nothing is written to disk, and the builder
@@ -1861,6 +1872,7 @@ function bootstrap(): void {
           state: status?.state,
         },
         localPython: pythonProbe.status,
+        specAsk: lastSpecAskStats,
         errors: recentDiagnosticErrors(),
         generatedAt: new Date(),
       });

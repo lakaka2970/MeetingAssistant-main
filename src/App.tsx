@@ -25,6 +25,7 @@ import {
   startInFlight,
   type InFlightAsk,
 } from '../shared/speculativeAsk';
+import { recordSpecAskEvent, specAskStats } from '../shared/specAskStats';
 import { themSourceFor } from '../shared/platform';
 import { deriveServiceHealth } from '../shared/healthState';
 import { LoopbackCapture } from './audio/loopbackCapture';
@@ -315,6 +316,18 @@ export function App() {
   useEffect(() => {
     continuousRef.current = continuous;
   }, [continuous]);
+
+  // P0-1: hand the speculative-ask counters to main once a minute, so the
+  // diagnostics report can show fired / retract-rate without a per-event IPC.
+  // Aggregate counts only — nothing that identifies a question leaves here.
+  useEffect(() => {
+    const push = (): void => window.mc.reportSpecAskStats(specAskStats());
+    const timer = setInterval(push, 60_000);
+    return () => {
+      clearInterval(timer);
+      push(); // a report opened right after a meeting must see the final tally
+    };
+  }, []);
 
   /** 整屏截屏问答 (main-initiated exam events mirrored here): requestId → the
    * session the turn was created in, so a session switch mid-answer cannot
@@ -646,6 +659,7 @@ export function App() {
       inFlight: inFlightRef.current,
       now: Date.now(),
     });
+    recordSpecAskEvent(plan.action);
     if (plan.action === 'skip') return; // greeting / fragment / logistics ask
 
     if (plan.action === 'fire' || plan.action === 'replace') {

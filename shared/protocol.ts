@@ -268,9 +268,17 @@ export interface SettingsFile {
      * Draft / opt-in (shared/speculativeAsk.ts): answer an obvious question the
      * moment it closes, and retract + re-ask if the interviewer keeps talking,
      * instead of waiting out the 1100 ms collapse window. A wrong guess costs a
-     * discarded (and possibly billed) request, so this ships off.
+     * discarded (and possibly billed) request, bounded by SPEC_MAX_RETRACTS and
+     * never applied to an answer already on screen. On by default since v1.0.4.
      */
     speculativeAsk?: boolean;
+    /**
+     * One-shot migration marker for the `speculativeAsk` default change. Absent
+     * = the file predates v1.0.4, so its stored value was the old default and
+     * may be replaced once; present = the stored value is the user's own choice
+     * and is never touched again (electron/settings.ts mergeSettingsWithDefaults).
+     */
+    speculativeAskMigrated?: boolean;
     /** the user's named answer personas; see shared/personas.ts */
     personas?: AnswerPersona[];
     /** '' = no persona. Always points at an existing id (guard drops it otherwise) */
@@ -735,6 +743,8 @@ export interface SettingsPatch {
     thinkingByPreset?: Record<string, ThinkingLevel>;
     answerRichness?: AnswerRichness;
     answerExpertise?: AnswerExpertise;
+    /** any value the user sets here is their explicit answer, so the one-shot
+     * migration marker is stamped with it (see SpeculativeAskMigrated below) */
     speculativeAsk?: boolean;
     /** whole-list replace; the guard trims to the caps in shared/personas.ts */
     personas?: AnswerPersona[];
@@ -1548,6 +1558,9 @@ export const IPC = {
   /** invoke: () => string — plaintext, locally built support report. Contains
    * no keys, no transcripts and no knowledge-base text (electron/diagnostics.ts) */
   diagnosticsGet: 'diagnostics:get',
+  /** send (not invoke): SpecAskStats — the renderer is where planAsk is applied,
+   * so the speculative-ask counters live there and main only reports them */
+  specAskStats: 'spec:ask-stats',
   /** invoke: () => boolean — reveal the userData folder in Explorer/Finder */
   logsOpenFolder: 'logs:open-folder',
   /** main -> renderer: TrayCommandPayload — a tray menu entry that only the

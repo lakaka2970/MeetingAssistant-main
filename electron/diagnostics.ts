@@ -18,6 +18,7 @@ import {
   type ProviderCapability,
 } from '../shared/providerCatalog';
 import { redactSecrets } from '../shared/redact';
+import type { SpecAskStats } from '../shared/specAskStats';
 
 // ---------- sanitized error ring buffer ----------
 
@@ -128,8 +129,24 @@ export interface DiagnosticsFacts {
   capture: { active: boolean; lastStartedAt?: string; lastStoppedAt?: string };
   asr: { ready: boolean; ep?: string; gpuSuspect?: boolean; state?: string };
   localPython: ProbeStatus;
+  /**
+   * P0-1 speculative-ask counters pushed by the renderer (where planAsk is
+   * applied). Absent until the first report: the counters are process-local and
+   * only exist once a continuous answer has been planned.
+   */
+  specAsk?: SpecAskStats;
   errors: DiagnosticErrorEntry[];
   generatedAt: Date;
+}
+
+/** counters are untrusted input from the renderer — clamp before printing */
+function describeSpecAsk(s: SpecAskStats | undefined): string {
+  if (!s) return 'not reported yet';
+  const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+  const fired = n(s.fired);
+  const replaced = n(s.replaced);
+  const rate = n(fired + replaced) ? replaced / (fired + replaced) : 0;
+  return `fired=${fired} replaced=${replaced} debounced=${n(s.debounced)} skipped=${n(s.skipped)} retract=${Math.round(rate * 100)}%`;
 }
 
 const HEADER = [
@@ -235,6 +252,7 @@ export function buildDiagnosticsReport(f: DiagnosticsFacts): string {
     `${pad('Proxy configured')}: ${yesNo(!!s.vision.proxyUrl)}`,
     `${pad('Knowledge base')}: ${f.knowledgeChars} chars (content excluded)`,
     `${pad('Custom models dir')}: ${yesNo(!!asr.modelsDir)}`,
+    `${pad('Speculative ask')}: ${describeSpecAsk(f.specAsk)}`,
     '',
     `Recent errors (sanitized, oldest first, ${f.errors.length}):`,
     ...(f.errors.length === 0
