@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildThinkingParams,
+  offThinkingOption,
+  resolveThinkingOption,
   type ThinkingLevel,
   type ThinkingStyle,
 } from '../shared/thinking';
@@ -59,5 +61,44 @@ describe('buildThinkingParams', () => {
     expectLevel('reasoning_effort', 'low', 'low');
     expectLevel('reasoning_effort', 'medium', 'medium');
     expectLevel('reasoning_effort', 'high', 'high');
+  });
+});
+
+describe('resolveThinkingOption / offThinkingOption guard rails', () => {
+  it('deepseek-flash without declared capability still sends thinking disabled on off', () => {
+    // regression 2026-12-23: deepseek-flash omitted `thinking` from its catalog
+    // entry; requests then omitted thinking entirely and DeepSeek defaulted to HIGH.
+    expect(
+      resolveThinkingOption({ baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash', level: 'off' }),
+    ).toEqual({ style: 'deepseek', level: 'off' });
+  });
+
+  it('uses declared capability when present (including non-deepseek vendors)', () => {
+    expect(
+      resolveThinkingOption({
+        baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+        model: 'glm-4.6',
+        thinking: { style: 'thinking_type', levels: ['high'] },
+        level: 'off',
+      }),
+    ).toEqual({ style: 'thinking_type', level: 'off' });
+  });
+
+  it('does NOT invent non-off thinking fields or vendor-unknown switches', () => {
+    expect(
+      resolveThinkingOption({ baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash', level: 'low' }),
+    ).toBeUndefined();
+    expect(
+      resolveThinkingOption({ baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o', level: 'off' }),
+    ).toBeUndefined();
+  });
+
+  it('offThinkingOption prefers declared capability and falls back for deepseek', () => {
+    expect(offThinkingOption('https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus', { style: 'enable_thinking', levels: ['low'] })).toEqual({
+      style: 'enable_thinking',
+      level: 'off',
+    });
+    expect(offThinkingOption('https://api.deepseek.com/v1', 'deepseek-flash')).toEqual({ style: 'deepseek', level: 'off' });
+    expect(offThinkingOption('https://api.openai.com/v1', 'gpt-4o')).toBeUndefined();
   });
 });

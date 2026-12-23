@@ -138,6 +138,7 @@ export interface ChatUsage {
   /** DeepSeek prefix-cache counters — the prewarm acceptance signal */
   prompt_cache_hit_tokens?: number;
   prompt_cache_miss_tokens?: number;
+  completion_tokens_details?: { reasoning_tokens?: number };
 }
 
 /**
@@ -147,7 +148,7 @@ export interface ChatUsage {
 export async function chatOnce(
   config: LlmConfig,
   messages: ChatMessage[],
-  opts?: { maxTokens?: number; temperature?: number; signal?: AbortSignal },
+  opts?: { maxTokens?: number; temperature?: number; signal?: AbortSignal; thinking?: ChatThinkingOption },
 ): Promise<{ text: string; usage?: ChatUsage }> {
   const url = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
   const res = await fetchWithFirstByte(
@@ -164,6 +165,7 @@ export async function chatOnce(
           stream: false,
           ...(omitsTemperature(config.baseUrl) ? {} : { temperature: opts?.temperature ?? 0.5 }),
           ...(opts?.maxTokens ? { max_tokens: opts.maxTokens } : {}),
+          ...(opts?.thinking ? buildThinkingParams(opts.thinking.style, opts.thinking.level) : {}),
         }),
         signal,
       }),

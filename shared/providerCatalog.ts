@@ -568,6 +568,9 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     // wrong, only the vision path breaks (with a clear provider error) — the
     // text answer path is unaffected.
     visionCapable: true,
+    // deepseek-flash thinks at HIGH effort by default when `thinking` is
+    // omitted — declaring the capability is required for 思考=off to reach it.
+    thinking: { style: 'deepseek', levels: ['low', 'medium', 'high'] },
     help: deepseekHelp,
   },
   {

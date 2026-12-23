@@ -18,6 +18,7 @@
 import { chatStream, type ChatMessage } from './adapter';
 import type { ChatUsage } from './adapter';
 import { findPresetById } from '../../shared/providerCatalog';
+import { resolveThinkingOption } from '../../shared/thinking';
 import type { ThinkingCapability, ThinkingLevel } from '../../shared/thinking';
 import type { QuestionKind } from '../../shared/textHeuristics';
 
@@ -272,11 +273,16 @@ export async function streamWithFallback(args: {
             args.messages,
             { onDelta, onReasoning: args.onReasoning },
             signal,
-            ep.thinking && ep.thinkingLevel
-              ? { thinking: { style: ep.thinking.style, level: ep.thinkingLevel }, ...(args.maxTokens ? { maxTokens: args.maxTokens } : {}) }
-              : args.maxTokens
-                ? { maxTokens: args.maxTokens }
-                : undefined,
+            (() => {
+              const th = resolveThinkingOption({
+                baseUrl: ep.baseUrl,
+                model: ep.model,
+                thinking: ep.thinking,
+                level: ep.thinkingLevel,
+              });
+              if (th) return { thinking: th, ...(args.maxTokens ? { maxTokens: args.maxTokens } : {}) };
+              return args.maxTokens ? { maxTokens: args.maxTokens } : undefined;
+            })(),
           ));
       const r = await attempt(ep, link.signal, trackDelta);
       if (args.signal?.aborted) throw abortError();

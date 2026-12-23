@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { chatStream, extractReasoningDelta, type LlmConfig } from '../electron/llm/adapter';
+import { chatOnce, chatStream, extractReasoningDelta, type LlmConfig } from '../electron/llm/adapter';
 
 const config: LlmConfig = { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-v4-pro', apiKey: 'k' };
 
@@ -78,5 +78,24 @@ describe('chatStream thinking params', () => {
     expect(reasoning).toEqual(['thin', 'king']);
     expect(deltas).toEqual(['an', 'swer']);
     expect(r.text).toBe('answer');
+  });
+});
+
+describe('chatOnce thinking params', () => {
+  it('sends thinking disabled in the non-streaming body when requested (gate/correct/memo)', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: 'ANSWER' } }], usage: { completion_tokens: 3 } }),
+    } as unknown as Response);
+    vi.stubGlobal('fetch', fetchMock);
+    const r = await chatOnce(config, [{ role: 'user', content: 'q' }], {
+      maxTokens: 6,
+      thinking: { style: 'deepseek', level: 'off' },
+    });
+    expect(r.text).toBe('ANSWER');
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1].body));
+    expect(body.thinking).toEqual({ type: 'disabled' });
+    expect(body.max_tokens).toBe(6);
   });
 });

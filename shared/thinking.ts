@@ -21,6 +21,46 @@ export interface ThinkingCapability {
   levels: Exclude<ThinkingLevel, 'off'>[];
 }
 
+/**
+ * Resolve what (if anything) an endpoint should send for its thinking level.
+ *
+ * Guard rail (root cause found 2026-12-23): DeepSeek enables thinking at HIGH
+ * effort by default when the request omits `thinking`. A model preset that
+ * forgot to declare `thinking` capability (deepseek-flash was missing it)
+ * therefore silently thought even when the user chose 思考 = off — burning
+ * 4–7 s of time-to-first-token and eating the max_tokens budget with
+ * reasoning tokens (an 800-token cap left only 8 characters of answer).
+ * For level 'off' on a DeepSeek endpoint, send the switch even without a
+ * declared capability. Other levels still require a declared capability so
+ * unknown vendors never receive unfamiliar request fields.
+ */
+export function resolveThinkingOption(input: {
+  baseUrl?: string;
+  model?: string;
+  thinking?: ThinkingCapability;
+  level?: ThinkingLevel;
+}): { style: ThinkingStyle; level: ThinkingLevel } | undefined {
+  if (input.thinking && input.level) return { style: input.thinking.style, level: input.level };
+  if (input.level === 'off' && looksDeepSeekEndpoint(input.baseUrl, input.model)) {
+    return { style: 'deepseek', level: 'off' };
+  }
+  return undefined;
+}
+
+export function offThinkingOption(
+  baseUrl?: string,
+  model?: string,
+  capability?: ThinkingCapability,
+): { style: ThinkingStyle; level: ThinkingLevel } | undefined {
+  if (capability) return { style: capability.style, level: 'off' };
+  if (looksDeepSeekEndpoint(baseUrl, model)) return { style: 'deepseek', level: 'off' };
+  return undefined;
+}
+
+function looksDeepSeekEndpoint(baseUrl?: string, model?: string): boolean {
+  return /deepseek\.com/i.test(baseUrl ?? '') || /^deepseek-/i.test((model ?? '').trim());
+}
+
 /** Extra request-body fields for one (style, level) pair. {} = send nothing extra. */
 export function buildThinkingParams(style: ThinkingStyle, level: ThinkingLevel): Record<string, unknown> {
   switch (style) {
