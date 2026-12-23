@@ -67,6 +67,8 @@ export function KnowledgeTab({
   /** the prepared Q&A pairs the index detected (what a direct hit can serve) */
   const [qaList, setQaList] = useState<PreparedQaView[]>([]);
   const [qaOpen, setQaOpen] = useState(false);
+  /** KB-1: whether the recall block is sized/worded by confidence */
+  const [tieredOn, setTieredOn] = useState(true);
 
   const refreshQa = useCallback(() => {
     void window.mc
@@ -74,6 +76,13 @@ export function KnowledgeTab({
       .then(setQaList)
       .catch(() => setQaList([]));
   }, [sessionId]);
+
+  useEffect(() => {
+    void window.mc
+      .getSettings()
+      .then((p) => setTieredOn(p.rag.tieredInjection))
+      .catch(() => {});
+  }, []);
 
   const refreshStatus = useCallback(() => {
     void window.mc
@@ -379,6 +388,28 @@ export function KnowledgeTab({
           </button>
         ) : null}
       </div>
+
+      {/* KB-1 rollback: one click back to the pre-v1.0.4 injection behaviour.
+          No other surface edits rag.*, so this is the only place the switch can
+          live without inventing a new settings tab. */}
+      <div className="settings-section">{t.knowledge.tieredTitle}</div>
+      <div className="settings-row">
+        <label>{t.knowledge.tieredLabel}</label>
+        <select
+          value={tieredOn ? 'on' : 'off'}
+          onChange={(e) => {
+            const on = e.target.value === 'on';
+            setTieredOn(on);
+            void window.mc
+              .setSettings({ rag: { tieredInjection: on } })
+              .catch(() => setTieredOn(!on)); // a failed save must not lie to the user
+          }}
+        >
+          <option value="on">{t.settings.autoLaunchOn}</option>
+          <option value="off">{t.settings.autoLaunchOff}</option>
+        </select>
+      </div>
+      <div className="settings-hint">{t.knowledge.tieredHint}</div>
 
       {/* ---- dense semantic index over the bound KB (accuracy) ---- */}
       {status?.kb.loaded ? (

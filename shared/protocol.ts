@@ -415,6 +415,12 @@ export interface SettingsFile {
      * of being re-chunked, preserving the author's section boundaries.
      */
     kbIndex?: string;
+    /**
+     * KB-1: size the recall block and choose its wording by confidence
+     * (shared/ragTiers.ts) instead of always injecting MAX_RAG_CONTEXT_CHARS
+     * and calling it 「事实依据」. Off = the pre-KB-1 behaviour, bit for bit.
+     */
+    tieredInjection?: boolean;
   };
   /**
    * Web search fallback for questions the knowledge base could not answer.
@@ -664,6 +670,8 @@ export interface PublicSettings {
      * of being re-chunked, which preserves the author's section boundaries.
      */
     kbIndex?: string;
+    /** KB-1: recall block sized and worded by retrieval confidence */
+    tieredInjection: boolean;
   };
   /** web-search fallback — public view (key metadata only, never the key) */
   webSearch: {
@@ -795,6 +803,7 @@ export interface SettingsPatch {
     minScore?: number;
     remoteHost?: string;
     kbIndex?: string;
+    tieredInjection?: boolean;
   };
   webSearch?: {
     enabled?: boolean;

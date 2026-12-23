@@ -27,6 +27,7 @@ import { parseQaRecord } from '../../shared/qaPairs';
 import { QA_DIRECT_MIN_COSINE, selectQaHits, type QaHitView } from './qaSelect';
 import { KbRetrieval } from './kbRetrieval';
 import { SUMMARIES_PER_RETRIEVAL, belongsToDoc, isSummaryRecord } from './summaries';
+import { planRagTier, questionOverlap, type TierPlan } from '../../shared/ragTiers';
 
 export { QA_DIRECT_MIN_COSINE, QA_DIRECT_MIN_LEXICAL } from './qaSelect';
 
@@ -38,6 +39,8 @@ export interface RagSettingsView {
   remoteHost: string;
   /** path to a pre-chunked knowledge base index, '' = none bound */
   kbIndex?: string;
+  /** KB-1: size and word the recall block by confidence; false = old behaviour */
+  tieredInjection?: boolean;
 }
 
 export interface RagServiceDeps {
@@ -52,7 +55,20 @@ export interface RagServiceDeps {
 }
 
 export interface RetrieveResult {
-  hits: { text: string; source: string; ref?: string; score: number }[];
+  hits: {
+    text: string;
+    source: string;
+    ref?: string;
+    score: number;
+    /** dense cosine of this hit, before any rank fusion (KB-1 tiering input) */
+    cosine?: number;
+  }[];
+  /**
+   * KB-1: how much of `hits` may enter the prompt and how strongly it may be
+   * worded. Decided HERE because the raw cosine only exists here — after RRF
+   * the score is a fusion rank and cannot be thresholded against a cosine.
+   */
+  tier: TierPlan;
   /** claimed-fact hits (upgrade P3) — feed the consistency hint */
   facts: { text: string; score: number }[];
   /**
@@ -86,6 +102,8 @@ export interface MergedHitView {
   ref?: string;
   score: number;
   kind?: 'summary';
+  /** dense cosine before fusion; absent on knowledge-base (lexical-only) hits */
+  cosine?: number;
 }
 
 /** vector-store hit → view, rounding the score the way the wire format expects */
@@ -95,6 +113,9 @@ export function toHitView(h: RagHit): MergedHitView {
     source: h.record.source,
     ref: h.record.ref,
     score: Number(h.score.toFixed(4)),
+    // kept raw (not rounded): it is compared against the tier thresholds, and
+    // rounding first would let 0.5499 cross a 0.55 bar
+    cosine: h.score,
   };
   if (isSummaryRecord(h.record)) view.kind = 'summary';
   return view;
@@ -452,7 +473,8 @@ export class RagService {
     const t0 = Date.now();
     const q = query.trim();
     const s = this.deps.getSettings();
-    const empty: RetrieveResult = { hits: [], facts: [], qa: [], conflicts: [], ms: 0 };
+    const untiered: TierPlan = planRagTier({ topLexical: 0, hitCount: 0 }, { enabled: false });
+    const empty: RetrieveResult = { hits: [], facts: [], qa: [], conflicts: [], ms: 0, tier: untiered };
     if (!s.enabled || q.length < MIN_QUERY_CHARS) return { ...empty, ms: 0 };
     const limit = topK ?? s.topK;
     this.ensureKb();
@@ -465,11 +487,17 @@ export class RagService {
       score: h.score,
     }));
     if (this.embedder.state !== 'ready') {
+      // KB-1: a blocked tier must return no hits, not "hits the caller filters".
+      // The web fallback keys off "nothing was injected" — handing back text
+      // whose tier says `none` would suppress the search and inject nothing.
+      const kbTier = this.planTier(q, s, kbHits, []);
+      const blocked = kbTier.tier === 'none';
       return {
-        hits: kbAsView,
+        hits: blocked ? [] : kbAsView,
         facts: [],
         qa: [],
-        conflicts: kbHits.filter((h) => h.conflicting).map((h) => h.ref),
+        conflicts: blocked ? [] : kbHits.filter((h) => h.conflicting).map((h) => h.ref),
+        tier: kbTier,
         ms: Date.now() - t0,
       };
     }
@@ -487,7 +515,9 @@ export class RagService {
           sources: ['qa'],
         }),
       );
-      const dense = store
+      // the dense candidates are kept untrimmed until the tier is known: a
+      // blocked tier must return NO hits rather than a list the caller filters
+      const denseAll = store
         .search(qvec, {
           topK: limit * MERGE_OVERFETCH,
           minScore: s.minScore,
@@ -495,10 +525,14 @@ export class RagService {
           excludeSources: ['fact', 'qa'],
         })
         .map(toHitView);
-      const hits = mergeRetrieved<MergedHitView>([
-        { items: kbAsView, key: (h) => `kb:${h.ref}:${h.text.slice(0, 40)}` },
-        { items: dense, key: (h) => `d:${h.source}:${h.ref}:${h.text.slice(0, 40)}` },
-      ], limit);
+      const tier = this.planTier(q, s, kbHits, denseAll);
+      const hits =
+        tier.tier === 'none'
+          ? []
+          : mergeRetrieved<MergedHitView>([
+              { items: kbAsView, key: (h) => `kb:${h.ref}:${h.text.slice(0, 40)}` },
+              { items: denseAll, key: (h) => `d:${h.source}:${h.ref}:${h.text.slice(0, 40)}` },
+            ], limit);
       const facts = store
         .search(qvec, { topK: 4, minScore: Math.max(0.35, s.minScore), sessionId, sources: ['fact'] })
         .map(toHitView);
@@ -507,18 +541,59 @@ export class RagService {
         facts,
         qa,
         conflicts: kbHits.filter((h) => h.conflicting).map((h) => h.ref),
+        tier,
         ms: Date.now() - t0,
       };
     } catch (e) {
       console.warn('[rag] retrieve failed:', (e as Error).message);
+      const kbTier = this.planTier(q, s, kbHits, []);
+      const blocked = kbTier.tier === 'none';
       return {
-        hits: kbAsView,
+        hits: blocked ? [] : kbAsView,
         facts: [],
         qa: [],
-        conflicts: kbHits.filter((h) => h.conflicting).map((h) => h.ref),
+        conflicts: blocked ? [] : kbHits.filter((h) => h.conflicting).map((h) => h.ref),
+        tier: kbTier,
         ms: Date.now() - t0,
       };
     }
+  }
+
+  /**
+   * KB-1: decide the tier from the RAW scores of both channels.
+   *
+   * Two signals, best-of rather than blended: a hit that literally repeats the
+   * question's terms is evidence even when the embedding drifts (「非极大值抑制」
+   * vs NMS), and a high cosine is evidence even when the wording shares nothing
+   * (a paraphrase). Only the top hit may speak for the block — a long tail of
+   * 0.3-cosine chunks must not lift the tier of a question nothing matched.
+   */
+  private planTier(
+    q: string,
+    s: RagSettingsView,
+    kbHits: { text: string }[],
+    dense: { text: string; cosine?: number }[],
+  ): TierPlan {
+    const cosines = dense
+      .map((h) => h.cosine)
+      .filter((c): c is number => typeof c === 'number' && Number.isFinite(c));
+    const topCosine = cosines.length ? Math.max(...cosines) : undefined;
+    // the best hit is whichever channel produced the highest single signal; the
+    // lexical score is measured against the question for both channels so the
+    // two are comparable
+    const lexicalOf = (text: string): number => questionOverlap(q, text);
+    const kbLexical = kbHits.reduce((a, h) => Math.max(a, lexicalOf(h.text)), 0);
+    const denseLexical = dense.reduce((a, h) => Math.max(a, lexicalOf(h.text)), 0);
+    const topLexical = Math.max(kbLexical, denseLexical);
+    const plan = planRagTier(
+      { topCosine, topLexical, hitCount: kbHits.length + dense.length },
+      { enabled: s.tieredInjection !== false },
+    );
+    if (s.tieredInjection !== false) {
+      const cos = topCosine === undefined ? 'n/a' : topCosine.toFixed(2);
+      console.log(`[rag] tier=${plan.tier} cos=${cos} lex=${topLexical.toFixed(2)} kb=${kbHits.length} dense=${dense.length}`);
+    }
+    return plan;
   }
 
   /** renderer search playground: bypasses the min-question-length gate */
@@ -537,7 +612,14 @@ export class RagService {
     }));
     const conflicts = kbHits.filter((h) => h.conflicting).map((h) => h.ref);
     if (!(await this.ensureReady())) {
-      return { hits: kbAsView, facts: [], qa: [], conflicts, ms: Date.now() - t0 };
+      return {
+        hits: kbAsView,
+        facts: [],
+        qa: [],
+        conflicts,
+        tier: this.planTier(query, this.deps.getSettings(), kbHits, []),
+        ms: Date.now() - t0,
+      };
     }
     const qvec = await this.embedder.embedOne(query, 15_000);
     const s = this.deps.getSettings();
@@ -547,6 +629,8 @@ export class RagService {
       .search(qvec, { topK: limit * MERGE_OVERFETCH, minScore: 0, sessionId })
       .map(toHitView);
     return {
+      // the playground lists everything at minScore 0 on purpose; the tier is
+      // reported so a calibration session can read it off the same panel
       hits: mergeRetrieved<MergedHitView>([
         { items: kbAsView, key: (h) => `kb:${h.ref}:${h.text.slice(0, 40)}` },
         { items: dense, key: (h) => `d:${h.source}:${h.ref}:${h.text.slice(0, 40)}` },
@@ -554,6 +638,7 @@ export class RagService {
       facts: [],
       qa: [],
       conflicts,
+      tier: this.planTier(query, s, kbHits, dense),
       ms: Date.now() - t0,
     };
   }

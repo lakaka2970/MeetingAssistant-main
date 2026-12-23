@@ -14,6 +14,7 @@
  */
 import type { ChatMessage } from './adapter';
 import { classifyQuestion, isLikelyQuestion, type QuestionKind } from '../../shared/textHeuristics';
+import type { TierPlan } from '../../shared/ragTiers';
 import { PERSONA_TEXT_MAX, PROMPT_OVERRIDE_MAX_CHARS } from '../../shared/personas';
 import {
   DEFAULT_PERSONA_HEAD,
@@ -259,6 +260,12 @@ export function buildStablePrefix(input: StablePrefixInput): string {
 export const MAX_NOTES_PROMPT_CHARS = 4000;
 /** RAG recall block budget in the fast context (chars) */
 export const MAX_RAG_CONTEXT_CHARS = 2000;
+/**
+ * Shortest clipped tail worth keeping. Below this a truncated line is a fragment
+ * that costs tokens without saying anything, so the block stops instead.
+ */
+const MIN_RAG_LINE_CHARS = 80;
+
 /** a prepared answer is quoted in full up to this size (it is the payload) */
 export const MAX_QA_ANSWER_CHARS = 4000;
 
@@ -269,14 +276,23 @@ export const MAX_QA_ANSWER_CHARS = 4000;
  * putting it in the stable prefix would break the provider's prefix cache on
  * every different question.
  */
-export function formatQaBlock(question: string, answer: string, hasDocs = false): string {
+export function formatQaBlock(
+  question: string,
+  answer: string,
+  hasDocs = false,
+  docsAuthoritative = true,
+): string {
   return [
     `【我的标准答案】（知识库命中「${question.trim().slice(0, 120)}」，这是我提前准备的答案）`,
     answer.trim().slice(0, MAX_QA_ANSWER_CHARS),
     ...(hasDocs
       ? [
           '—— 要求：这是我提前准备的参考答案，可作为要点与表达框架；',
-          '   事实（项目、代码、数字）以【知识库召回】的资料为准，两者冲突时采用资料；',
+          // KB-1: material we are not confident about must not outrank an answer
+          // the user wrote themselves — "defer to the docs" would do exactly that
+          docsAuthoritative
+            ? '   事实（项目、代码、数字）以【知识库召回】的资料为准，两者冲突时采用资料；'
+            : '   只有资料确实对得上时才用它补充细节；资料与我的答案不一致时以我的答案为准；',
           '   资料没写到的细节不要编造。',
         ]
       : [
@@ -401,6 +417,12 @@ export interface AnswerPromptInput {
   /** recalled blocks whose figures are not settled — see {@link formatRagContext} */
   ragConflicts?: string[];
   /**
+   * KB-1 confidence tier for the recall block: how much of it may be injected
+   * and how strongly it may be worded. Absent = authoritative at full budget,
+   * which is what every pre-KB-1 caller meant.
+   */
+  ragTier?: TierPlan;
+  /**
    * Prepared-answer direct hit from the knowledge base: reference material the
    * model may build on (see {@link formatQaBlock}); never shown as its own block.
    */
@@ -413,6 +435,13 @@ export interface AnswerPromptInput {
   skillInstruction?: string;
 }
 
+/** how strongly the recall block may be worded (KB-1, shared/ragTiers.ts) */
+export interface RagBlockStyle {
+  wording?: 'authoritative' | 'advisory' | 'none';
+  /** char budget for the block body; 0 = inject nothing */
+  budgetChars?: number;
+}
+
 /**
  * Format the RAG recall block for the fast context; '' when nothing hit.
  *
@@ -422,24 +451,57 @@ export interface AnswerPromptInput {
  * to return only the stale one would have the candidate read a figure they have
  * already judged wrong — to an interviewer who has the report in front of them.
  * Forcing both out loud converts a silent error into a stated uncertainty.
+ *
+ * `style` is the KB-1 tier. The header line is where the damage used to happen:
+ * a topic-adjacent block was introduced as 「以此为准」, an instruction to state
+ * it as fact. The advisory wording asks the model to use it only where it
+ * actually lines up — and names sources without demanding both figures be read
+ * out, because a block we are not sure about should not force a long answer.
  */
-export function formatRagContext(lines: string[], conflicts: string[] = []): string {
+export function formatRagContext(
+  lines: string[],
+  conflicts: string[] = [],
+  style: RagBlockStyle = {},
+): string {
+  const wording = style.wording ?? 'authoritative';
+  const budget = style.budgetChars ?? MAX_RAG_CONTEXT_CHARS;
+  if (wording === 'none' || budget <= 0) return '';
   const picked: string[] = [];
   let used = 0;
   for (const line of lines) {
     const l = line.trim();
     if (!l) continue;
-    if (used + l.length > MAX_RAG_CONTEXT_CHARS) break;
-    picked.push(l);
-    used += l.length + 1;
+    const room = budget - used;
+    if (room <= 0) break;
+    if (l.length <= room) {
+      picked.push(l);
+      used += l.length + 1;
+      continue;
+    }
+    // Stopping here is fine as long as SOMETHING was injected. When nothing was,
+    // the block came back '' while the tier still said `weak` with hits present
+    // — so the caller believed material had been retrieved and skipped the web
+    // fallback, and the user got neither. That happens whenever the first KB
+    // chunk alone exceeds a small budget (dense chunks are ≤300 chars, but
+    // pre-chunked KB and summary records are arbitrarily long), so only that
+    // case clips; a partial tail appended to an already-useful block would just
+    // be mid-sentence noise.
+    if (!picked.length && room >= MIN_RAG_LINE_CHARS) picked.push(`${l.slice(0, room - 1)}…`);
+    break;
   }
   if (!picked.length) return '';
+  const advisory = wording === 'advisory';
   const warn = conflicts.length
-    ? `\n【口径未定】以下出处对同一数字/事实存在不一致口径：${conflicts.join('、')}。\n` +
-      '必须把各口径及其出处分别说出、并说明以哪个为准及依据；不得只挑一个念，也不得自行折中或编造第三个数字。' +
-      '若被追问，直接承认存在两个口径并给出核对方式。'
+    ? advisory
+      ? `\n【注意出处】以下材料可能对同一事实给出不同数字：${conflicts.join('、')}。采用其中任一数字时说明它出自哪一份。`
+      : `\n【口径未定】以下出处对同一数字/事实存在不一致口径：${conflicts.join('、')}。\n` +
+        '必须把各口径及其出处分别说出、并说明以哪个为准及依据；不得只挑一个念，也不得自行折中或编造第三个数字。' +
+        '若被追问，直接承认存在两个口径并给出核对方式。'
     : '';
-  return `【知识库召回】（我自己导入的项目/技术资料，属于我的真实材料；涉及项目、代码、数字时以此为准）\n${picked.join('\n')}${warn}`;
+  const header = advisory
+    ? '【知识库召回】（从我的资料里检索到，可能相关；仅在确实对得上这个提问时采用，不要当成事实依据）'
+    : '【知识库召回】（我自己导入的项目/技术资料，属于我的真实材料；涉及项目、代码、数字时以此为准）';
+  return `${header}\n${picked.join('\n')}${warn}`;
 }
 
 /** Keep the most recent lines within the char budget (oldest dropped first). */
@@ -560,9 +622,13 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
     const varRefs: string[] = [];
     // the prepared answer is judged against the recalled docs (see formatQaBlock),
     // so the doc block has to be built first even though it is appended after it
-    const ragBlock = formatRagContext(input.ragContext ?? [], input.ragConflicts ?? []);
+    const ragStyle: RagBlockStyle = { wording: input.ragTier?.wording, budgetChars: input.ragTier?.budgetChars };
+    const ragBlock = formatRagContext(input.ragContext ?? [], input.ragConflicts ?? [], ragStyle);
+    const advisoryRag = (input.ragTier?.wording ?? 'authoritative') === 'advisory' && !!ragBlock;
     const qa = input.qaHit;
-    if (qa?.answer.trim()) varRefs.push(formatQaBlock(qa.question, qa.answer, !!ragBlock));
+    if (qa?.answer.trim()) {
+      varRefs.push(formatQaBlock(qa.question, qa.answer, !!ragBlock, !advisoryRag));
+    }
     if (ragBlock) varRefs.push(ragBlock);
     const webBlock = formatWebBlock(input.webLines ?? []);
     if (webBlock) varRefs.push(webBlock);
@@ -574,7 +640,9 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
     msgs.push(...clampHistory(input.history));
     const q = (input.freeQuestion ?? '').trim();
     const refHead = varRefs.length
-      ? '以下是与问题相关的资料；涉及其中的人物、项目、代码、数字时以资料为准，其余照常回答：'
+      ? advisoryRag
+        ? '以下是可能与问题相关的资料；先判断是否真的对得上，对得上就用它的具体内容，对不上就按通用理解作答，不要把不相关的资料讲成事实：'
+        : '以下是与问题相关的资料；涉及其中的人物、项目、代码、数字时以资料为准，其余照常回答：'
       : '';
     msgs.push({
       role: 'user',
@@ -609,8 +677,14 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
   // fast-context knowledge: RAG recall + consistency warnings are per-question
   // and MUST NOT touch the stable prefix (prefix-cache safety, upgrade P0)
   const qa = input.qaHit;
-  const ragBlock = formatRagContext(input.ragContext ?? []);
-  const qaBlock = qa?.answer.trim() ? formatQaBlock(qa.question, qa.answer, !!ragBlock) : '';
+  // KB-1: a weak block is smaller AND phrased as a possible match. `ragTier`
+  // absent = the pre-KB-1 call shape, i.e. authoritative and full budget.
+  const ragStyle: RagBlockStyle = { wording: input.ragTier?.wording, budgetChars: input.ragTier?.budgetChars };
+  const ragBlock = formatRagContext(input.ragContext ?? [], input.ragConflicts ?? [], ragStyle);
+  const advisoryRag = (input.ragTier?.wording ?? 'authoritative') === 'advisory' && !!ragBlock;
+  const qaBlock = qa?.answer.trim()
+    ? formatQaBlock(qa.question, qa.answer, !!ragBlock, !advisoryRag)
+    : '';
   const webBlock = formatWebBlock(input.webLines ?? []);
   const consistency = (input.consistencyHint ?? '').trim();
   const knowledgeBlock = [
@@ -621,16 +695,17 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
   ]
     .filter(Boolean)
     .join('\n\n');
+  const ragAsk = advisoryRag
+    ? '检索到的资料只是可能相关，先判断它是否真的对得上这个提问：对得上就用它的具体内容，对不上就按通用理解作答，不要把不相关的资料讲成项目事实。'
+    : '请依据【知识库召回】里的资料作答（项目、代码、数字以资料为准），资料没覆盖的细节不要编造；资料不足处可以用通用理解补充，但不要讲成项目事实。';
   const ask = q
     ? qaBlock
       ? ragBlock
-        ? `面试官刚才说：\n“${q}”\n这道题我有准备的答案，也检索到了相关资料。请把两者结合起来组织回答：资料是事实依据（项目、代码、数字以它为准），准备的答案提供要点和表达；两者冲突时以资料为准，资料没覆盖的细节不要编造。给我一份可以直接照着念的最终版本。`
+        ? advisoryRag
+          ? `面试官刚才说：\n“${q}”\n这道题我有准备的答案，也检索到了一些可能相关的资料。请以准备的答案为主体并把它充实完整；资料只在确实对得上时才用来补充事实（项目、代码、数字），对不上就忽略资料、不要编造。给我一份可以直接照着念的最终版本。`
+          : `面试官刚才说：\n“${q}”\n这道题我有准备的答案，也检索到了相关资料。请把两者结合起来组织回答：资料是事实依据（项目、代码、数字以它为准），准备的答案提供要点和表达；两者冲突时以资料为准，资料没覆盖的细节不要编造。给我一份可以直接照着念的最终版本。`
         : `面试官刚才说：\n“${q}”\n这道题我有准备的答案（见上）。请直接给出我照着念的最终版本：以准备的答案为主体并把它充实完整。`
-      : `面试官刚才说：\n“${q}”\n${hint ? hint + '\n' : ''}${
-          ragBlock
-            ? '请依据【知识库召回】里的资料作答（项目、代码、数字以资料为准），资料没覆盖的细节不要编造；资料不足处可以用通用理解补充，但不要讲成项目事实。'
-            : ''
-        }请直接给出我可以照着念的回答。`
+      : `面试官刚才说：\n“${q}”\n${hint ? hint + '\n' : ''}${ragBlock ? ragAsk : ''}请直接给出我可以照着念的回答。`
     : '基于上面最近的转录，面试官最新的话需要我回应。请直接给出我可以照着念的回答。';
 
   msgs.push({ role: 'user', content: `${contextBlock}\n\n${knowledgeBlock ? knowledgeBlock + '\n\n' : ''}${ask}` });

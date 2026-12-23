@@ -1,0 +1,173 @@
+# v1.0.4 二次优化 · 开发过程记录
+
+> 依据：[UPGRADE_GUIDE_2026-12.zh-CN.md](UPGRADE_GUIDE_2026-12.zh-CN.md)（方案）
+> 分支：`feat/v1.0.4-in-app-update`　基线：`8084b86`
+> 撰写：2026-12-23
+>
+> 本文记的是**过程**：每个功能节点做了什么、怎么验证的、哪些结论有实测、哪些还只是断言。
+> 与方案的差异汇总在方案文档末尾的「实施记录」一节；本文按时间与提交顺序展开。
+
+---
+
+## 0. 验收口径（每个节点都跑）
+
+| 命令 | 期望 | 说明 |
+| --- | --- | --- |
+| `npm run typecheck` | 两个 tsconfig 均无输出 | `tsconfig.node.json` + `tsconfig.web.json` |
+| `npm test` | 全绿（基线 1299 → 本轮 1378） | 只跑 vitest；Python 用例另见下一条 |
+| `npm run build` | `built in …` | `electron-vite build` |
+| `npm run latency:local` | `LATENCY_OK`，TTFT p95 ≤ 50 ms | 离线 mock，量的是「我们自己的开销」，不是服务商 |
+| `npm run test:python` | 11 项 OK | **本机需 `MC_PYTHON=python`**，原因见 §5 的坑 |
+
+**基线快照**：动手前 `npm test` 为 92 文件 / 1299 用例全绿，工作区干净。
+
+---
+
+## 1. M0 · Windows ASR 端到端脚本
+
+**问题**：方案附录 B 第 1、3、7 条都依赖「云端单句 e2e」这个数字，而它**从未测过**。现有的
+`tools/latency-asr-local.sh` 是 Linux 专用（PipeWire 监听 + `~/.config` + sandbox 预检），Windows 跑不了。
+没有基线，P0-2（长连接）的 A/B 与第 9 章（本地 ASR 路线）都无法判断。
+
+**做法**：`tools/latency-asr-win.mjs` + `npm run latency:asr:win`。
+
+- 直接驱动 `out/main/asrWorker.js`，从 worker 的 `segment` 消息读 `speechEndTs` / `inferStartTs` /
+  `inferEndTs`，**不解析日志行**——日志格式一改就静默失准，而这种脚本最怕的就是「安静地量错」。
+- 后端选择：`--backend` > 环境变量 > 本机 `settings.json`。云端只认 `MC_RT_KEY`（存盘的是密文，脚本不解密）。
+- 缺口**不隐藏**：没有任何片段时退出码非 0；有 pass 没出片段时退出码 2 并打印缺了几次。
+
+**验证**：`test/latencyAsrWin.spec.ts` 起一个说同一套协议、固定 400 ms 延迟的本地 WS 服务，断言
+①报告的 e2e 与该延迟相符 ②`infer` 与 `e2e` 在流式路径上相等（流式把 `inferStartTs` 定为 `speechEndTs`，
+服务端自己断句）③无片段时 `ASR_E2E_FAIL`。
+
+**未完成**：本机没有 Key，**云端基线数字仍未取得**。脚本按设计回答
+`ASR_E2E_FAIL: cloud streaming ASR needs a plaintext key`。这是「测不了」，不是「不测」。
+
+---
+
+## 2. KB-1 · 知识库分档注入
+
+**问题**：同一个检索里备答门槛 0.55、文档门槛 0.2；注入量与置信度无关（弱相关也吃满 2000 字未缓存
+prefill，直接加在首字上）；措辞固定写「以资料为准」，等于要求模型把噪声当事实念。
+
+**做法**：
+
+1. `shared/ragTiers.ts`（纯逻辑）：`planRagTier` 三档 + `questionOverlap`。
+2. `RagService.retrieve` 保留**融合前**的原始 cosine（`hits[].cosine`），新增 `tier`。
+3. `formatRagContext(lines, conflicts, {wording, budgetChars})`；`buildAnswerMessages` 按 `wording` 分叉。
+4. `electron/main.ts` 透传 tier；`none` 档**不返回 hit**，web 兜底才可能触发。
+5. 设置项 `rag.tieredInjection`（默认开）+ 知识库 tab 的回退开关。
+
+**过程中的两次修正（都是自查发现的）**：
+
+- **`questionOverlap` 不能用 `questionSimilarity`。** 后者是 Jaccard，召回块 600–2000 字会被长度摊薄到
+  接近 0，测不出「这段在讲我问的事」。改成「问题被资料覆盖的比例」，并写了具体用例钉住。
+- **弱相关不能只是「少注入」，还得「改措辞」。** 最初只改了字符预算，测试里断言 `advisory` 时不出现
+  「以此为准」直接红了——这正是这个改动存在的意义，于是把 `ask` 三分支与 `formatQaBlock` 的
+  「资料是事实依据」一起降级。
+- **闲聊/自由问答与截屏问答也要跟着降级。** 它们各自建 prompt，不走面试那条分支。补了
+  `test/ragTiersPrompt.spec.ts`（free 模式 4 例）与 `test/ragExamTier` → 实为 `test/examRagTier.spec.ts`（4 例）。
+
+**验证**：`test/ragTiers.spec.ts`（15）、`test/ragTierRetrieve.spec.ts`（6，含「`none` 档不返回 KB 块」）、
+`test/ragTiersPrompt.spec.ts`（9）、`test/examRagTier.spec.ts`（4）；`npm run latency:local` 仍
+`LATENCY_OK`（首字 p50 1 ms，说明这层没有把任何东西加到首字上）。
+
+**未完成**：阈值 0.55 / 0.35 / 0.30 是**初值**。`npm run kb:eval` 在本机跑不了（`rag.kbIndex` 为空），
+所以没有校准数字。日志已按方案输出 `[rag] tier=… cos=… lex=… kb=… dense=…` 供观察。
+
+---
+
+## 3. P0-1 · 投机作答默认开
+
+**问题**：本机 `settings.json` 里已有 `speculativeAsk: false`，而合并是「raw 覆盖 default」——
+只改默认值对已有用户**不生效**；无条件翻成 `true` 又会覆盖用户显式关闭的选择。
+
+**做法**：默认改 `true` + 一次性标记 `llm.speculativeAskMigrated`。
+
+- 读盘时无标记 = 旧版本写的，采纳新默认并打标记；有标记 = 用户的选择，永不改动。
+- **启动时写回**：`loadFromDisk` 报告 `defaultsMigrated`，构造函数立即 `save()`。不写回的话每次启动都会重迁移。
+- **保存即视为显式选择**：`applyPatch` 里只要有 `speculativeAsk` 就顺手打标记。方案只说「之后尊重用户选择」，
+  没说「选择」从哪算起；不这么做，用户关掉后重启一次就会被迁移回 true。
+
+**验证**：`test/settingsSpeculative.spec.ts` 分两层——纯 merge 5 例，**启动级 3 例**（真读写临时
+settings.json：迁移一次并写回标记、重启后尊重显式关闭、已带标记的文件不动）。
+
+**配套**：`shared/specAskStats.ts` 计数（fired / replaced / retract rate），渲染层每分钟推给主进程，
+出现在诊断报告 `Speculative ask:` 一行。计数只推聚合数，不含题面。
+
+**未完成**：方案要求「真实会议跑 3 场」统计撤销率与重复计费增量——**没做**，那需要真人会议。
+代码侧能做的都做了：数据已经有了，结论要等你跑完会议再看。
+
+---
+
+## 4. P1-1 · 术语表 → ASR 注入
+
+**问题**：全仓库 0 处热词/术语表。识别引擎本身接受领域词表且**零额外延迟**，这是唯一不花时间换准确率的手段。
+
+**做法**：
+
+- `shared/glossary.ts`：`buildGlossary`（KB 别名/场景 > 向量库 > 手写；同源按频次）、
+  `contextMessages`（≤5 条 × ≤400 字，**不切断术语**）、`inputContextFor`、`isLocalEndpoint`。
+- `electron/asr/glossarySources.ts`：`collectGlossary` / `extractAsciiTerms`。本机 `kbIndex` 为空，
+  所以向量库是唯一自动来源——只认 autoKb 的实现会「看起来实现了，实际什么都没做」。
+- `aliyunRealtimeEngine.ts` 抽出纯函数 `buildRunTaskPayload`，两道护栏在此：
+  `input.context` 只发 `fun-asr`；`parameters.hotwords` 只发 localhost sidecar。被丢弃时**打一行日志**。
+- worker / asrHost / engine 契约透传；`tools/funasr_stream_server.py` 解析并传给
+  `generate(hotwords=…)`（stream 模式忽略），服务端再截一次 15 个。
+- 主进程 `buildGlossary()` 在**每次 ASR 启动时**构建一次，不按句构建；`asr.glossary` 变化触发引擎重建
+  （否则开关看起来是死的）。
+
+**过程中的修正**：
+
+- `inputContextFor` 最初把整份词表塞进一条 2000 字消息 —— 服务端单条上限是 400 字，会被拒。改成按
+  `\n` 拆回多条、每条 ≤400 且最多 5 条，并补了「多消息」用例。
+- 测试替身最初写的是「任意 ws:// 都应该收到 context」，但本机端点按设计走 `hotwords`，
+  于是把 fun-asr 的 context 分支改成对 `buildRunTaskPayload` 直接断言（并保留 wss:// 形状的断言）。
+
+**验证**：`test/glossary.spec.ts`（18）、`test/asrGlossarySources.spec.ts`（8）、
+`test/aliyunGlossary.spec.ts`（4，走真实 WS server 收帧核对）、`test/test_funasr_hotwords.py`（3，Python）。
+
+**未完成**：真实录音的转写对比、词表 5/10/15/30 的拐点、子业务空间是否接受 `input.context`——都需要
+真 Key 与 funasr 环境，本机都没有。护栏与「不发未知参数」是可测的部分，已测。
+
+---
+
+## 5. 明确没做的，及原因
+
+| 项 | 为什么不做 |
+| --- | --- |
+| **P1-2 本地拼音纠错** | 仓库里**没有任何拼音依赖**。方案自己要求「新增依赖必须给包体对比」；在拿到体积数字前引入，是拿「误改」红线赌一个来路不明的包。宁可不做。 |
+| **P2 异步 LLM 纠错** | 依赖 P1-2 的候选检测，随 P1-2 推迟。 |
+| **P0-2 长连接** | 只留方案。改它得先有 M0 的云端基线，否则可能把已修好的 872–882 ms 退回去。 |
+| **LOCAL 本机优化** | 按方案留在 `D:\Work\MeetingAssistant-local-tuning\`（仓库外），本轮未动。 |
+
+---
+
+## 6. 踩到的坑（复现时看这里）
+
+1. **`npm run test:python` 在本机默认使用 `py -3` = Python 3.8**，而仓库里 `tools/funasr_device.py`
+   早就用了 `list[str]` 注解 → `TypeError: 'type' object is not subscriptable`，4 个导入错误。
+   这是**既有问题**，不是本轮引入；本轮新增的 Python 也刻意避开了 3.9+ 语法。
+   绕过：`MC_PYTHON=python npm run test:python`（本机 python 为 3.13）。
+2. **Python 脚本里写 `split('\n')` 时别用 heredoc 生成补丁**——反斜杠被吃掉，会在 TS 里写出一行
+   断开的字符串字面量（esbuild 报 `Unterminated string literal`）。用 Edit 工具或 `split('\\n')` 两处都对。
+3. **WS 测试替身必须回 `task-finished`**，否则 `close()` 会等满 `FINISH_TIMEOUT_MS = 5000`，
+   测试表现为「超时」而不是「断言失败」，很容易误导。
+4. **流式路径上 `infer ≡ e2e`**：`inferStartTs` 被设为 `speechEndTs`（服务端自己断句）。
+   想拆「引擎耗时 vs 排队」只在本地音频分段路径上成立，别在流式上断言 overhead > 0。
+
+---
+
+## 7. 提交切分
+
+按功能节点切，每个提交都能独立通过上述验收：
+
+1. `M0` 测量工具（`tools/latency-asr-win.mjs` + 测试 + `package.json`）
+2. `KB-1` 由 `shared/ragTiers.ts` 起，连带 service / prompt / exam / main / settings / UI / 测试
+3. `P0-1` 由 `shared/specAskStats.ts` + settings 迁移起，连带 diagnostics / App / i18n / 测试
+4. `P1-1` 由 `shared/glossary.ts` + `electron/asr/glossarySources.ts` 起，连带引擎 / worker / sidecar / 设置 / 测试
+5. `docs` 方案的状态更新、实施记录、本文件与发行说明
+
+> 共享文件（`shared/protocol.ts`、`electron/settings.ts`、`electron/main.ts`、`src/i18n.tsx`）里
+> 各功能的 hunk 是**逐 hunk** 暂存的；只暂存部分 hunk 时 `tsc` 会红，所以每个中间提交的验收以
+> 「该提交自身的文件集合可编译」为准，最终以 HEAD 的全量验收为准。

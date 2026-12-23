@@ -165,6 +165,10 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       remoteHost: 'https://hf-mirror.com',
       // empty = no pre-chunked knowledge base bound
       kbIndex: '',
+      // KB-1: size the recall block and word it by confidence. On by default —
+      // the old behaviour fed the same 2000 chars of uncached prefill whether
+      // the material matched or not.
+      tieredInjection: true,
     },
     // web search stays OFF: it is the knowledge-base-miss fallback, needs a key
     // the user must supply, and is the one answer path that leaves the machine
@@ -862,6 +866,7 @@ export class SettingsStore {
         minScore: d.rag?.minScore ?? 0.2,
         remoteHost: d.rag?.remoteHost ?? 'https://hf-mirror.com',
         kbIndex: d.rag?.kbIndex ?? '',
+        tieredInjection: d.rag?.tieredInjection !== false,
       },
       webSearch: {
         enabled: !!d.webSearch?.enabled,

@@ -74,7 +74,14 @@ function settings(over: Partial<PublicSettings> = {}): PublicSettings {
     },
     audio: { micEnabled: false, captureBackend: 'webaudio' },
     systemLoopback: { kind: 'none', available: false },
-    rag: { enabled: true, model: 'bge-m3', topK: 3, minScore: 0.2, remoteHost: 'https://hf-mirror.com' },
+    rag: {
+      enabled: true,
+      model: 'bge-m3',
+      topK: 3,
+      minScore: 0.2,
+      remoteHost: 'https://hf-mirror.com',
+      tieredInjection: true,
+    },
     webSearch: { enabled: false, providerId: 'tavily', apiKeySet: false, maxResults: 5 },
     exam: {
       banks: {},

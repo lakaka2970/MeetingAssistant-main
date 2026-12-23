@@ -46,6 +46,7 @@ import { KnowledgeStore } from './knowledge';
 import { KnowledgeFileStore } from './knowledgeFiles';
 import { SessionStore, asSessionsFile } from './sessions';
 import { RagService, MIN_QUERY_CHARS, type RetrieveResult } from './rag/service';
+import type { TierPlan } from '../shared/ragTiers';
 import { createLibraryImporter, emptyImportResult } from './rag/library';
 import { buildAutoKb } from './rag/autoKb';
 import { SpeculativeCache, after, specKey } from './rag/speculative';
@@ -1430,6 +1431,10 @@ function bootstrap(): void {
         minScore: settings.data.rag?.minScore ?? 0.2,
         remoteHost: settings.data.rag?.remoteHost ?? 'https://hf-mirror.com',
         kbIndex: settings.data.rag?.kbIndex ?? '',
+        // KB-1 rollback. Omitting this is not a harmless default: the service
+        // reads `!== false`, so a missing field means "always on" and the
+        // 设置 → 知识库 → 分档注入 switch silently does nothing.
+        tieredInjection: settings.data.rag?.tieredInjection !== false,
       }),
       onStatusChange: () => win?.webContents.send(IPC.ragStatusPush, rag.status()),
     });
@@ -2480,9 +2485,12 @@ function bootstrap(): void {
         // when both local sources came up empty does the web get consulted —
         // and an unconfigured web must not read as a dead pipeline.
         let ragBlock: string | undefined;
+        /** KB-1: the retrieval tier, so the material block is worded honestly */
+        let shotRagTier: TierPlan | undefined;
         if (!hitView && lastKnownSessionId && rag.status().state === 'ready') {
           try {
             const rr = await rag.retrieve(asked, lastKnownSessionId);
+            shotRagTier = rr.tier;
             const topQa = rr.qa[0];
             if (topQa) ragBlock = `【知识库问答】${topQa.question}\n${topQa.answer}`;
             else if (rr.hits.length)
@@ -2530,6 +2538,7 @@ function bootstrap(): void {
           instruction: payload.instruction,
           bankBlock,
           ragBlock,
+          ragTier: shotRagTier,
           personaBlock: subMode === 'personality' ? buildPersonaBlock(persona, {}) : undefined,
           priorAnswer: payload.priorAnswer,
           webLines,
@@ -3183,6 +3192,8 @@ function bootstrap(): void {
       // a model download. Free-ask goes through the same routing — that is
       // where a typed prepared question is most likely to hit.
       let ragContext: string[] | undefined;
+      /** KB-1: budget + wording for `ragContext`, decided by retrieval confidence */
+      let ragTier: TierPlan | undefined;
       /** recalled blocks with unsettled figures — forces both out loud, never a pick */
       let ragConflicts: string[] = [];
       let factsHint: string | undefined;
@@ -3231,6 +3242,11 @@ function bootstrap(): void {
         // nearby on the topic while answering a different question (measured:
         // a thread-pool question pulled a process-thread-limit pair at 0.61).
         // The docs are what lets the model correct such a pair.
+        // KB-1: the tier also decides whether the material reaches the prompt at
+        // all. `none` returns no hits (so the web fallback below is reachable
+        // only then), and a disabled tierer reports `strong` with every hit —
+        // i.e. exactly the pre-KB-1 flow.
+        ragTier = r.tier;
         if (r.hits.length) {
           ragContext = r.hits.map(
             (h: RagHitView) => `[${h.source}${h.ref ? '|' + h.ref : ''}] ${h.text}`,
@@ -3275,6 +3291,7 @@ function bootstrap(): void {
         promptLayers: isTranslate ? undefined : promptLayers(),
         ragContext: isTranslate ? undefined : ragContext,
         ragConflicts: isTranslate ? undefined : ragConflicts,
+        ragTier: isTranslate ? undefined : ragTier,
         qaHit: isTranslate ? undefined : qaHit,
         consistencyHint: isTranslate ? undefined : factsHint,
         skillInstruction,

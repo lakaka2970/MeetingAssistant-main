@@ -17,6 +17,10 @@
  */
 import type { ChatMessage } from './adapter';
 import type { ExamSubMode } from '../../shared/bankStore';
+import type { TierPlan } from '../../shared/ragTiers';
+
+/** marks the prepared-answer part of `ragBlock` (see the 截屏问答 handler) */
+const PREPARED_ANSWER_MARK = '【知识库问答】';
 
 export const MAX_SCREEN_TEXT_CHARS = 6000;
 
@@ -161,6 +165,12 @@ export interface ExamAskInput {
   bankBlock?: string;
   /** the session's RAG material context, when the bank was silent (截屏问答兜底) */
   ragBlock?: string;
+  /**
+   * KB-1 confidence for `ragBlock`. Absent = authoritative at the old 2500-char
+   * cap; a weak tier must not be told 「优先依据它作答」, which is a stronger
+   * claim than the interview path makes.
+   */
+  ragTier?: TierPlan;
   /** the persona + ledger block for personality items */
   personaBlock?: string;
   /** a previous answer for the same screen (re-ask with a different instruction) */
@@ -185,9 +195,25 @@ export function buildExamAskMessages(input: ExamAskInput): ChatMessage[] {
         : `${input.bankBlock}\n（上面是用户自己题库里的原题与答案。以它为准作答：结论必须与之一致，只补充必要的简短依据；若与屏幕上的选项冲突，说明冲突并按屏幕选项重新判断。）`,
     );
   }
-  if (input.ragBlock) {
+  const tier = input.ragTier;
+  // The tier describes DOCUMENT recall. `ragBlock` can also carry a prepared
+  // answer (the handler flattens 【知识库问答】 into it), and a prepared answer has
+  // its own, much stricter gate — it is not ours to drop. So the block is split:
+  // the prepared part always goes in, the recall part follows the tier.
+  const block = input.ragBlock ?? '';
+  const qaAt = block.indexOf(PREPARED_ANSWER_MARK);
+  const prepared = qaAt >= 0 ? block.slice(qaAt) : '';
+  const recall = (qaAt >= 0 ? block.slice(0, qaAt) : block).trimEnd();
+  if (prepared) parts.push(prepared);
+  if (recall && tier?.wording !== 'none') {
+    const advisory = tier?.wording === 'advisory';
+    // the tier's budget when it has one, the old hard cap otherwise — never the
+    // larger of the two: a weak block must not inherit the authoritative size
+    const cap = tier?.budgetChars && tier.budgetChars > 0 ? tier.budgetChars : 2500;
     parts.push(
-      `【本地知识素材】（题库里没有这道题；以下是用户资料中相关的内容）\n${input.ragBlock.slice(0, 2500)}\n（优先依据它作答；素材与题目冲突时以题目为准，并说明冲突。）`,
+      advisory
+        ? `【本地知识素材】（题库里没有这道题；以下是用户资料中可能相关的内容）\n${recall.slice(0, cap)}\n（先判断它是否真的对得上这道题：对得上就用它的具体内容，对不上就按通用理解作答，不要把不相关的素材当依据。）`
+        : `【本地知识素材】（题库里没有这道题；以下是用户资料中相关的内容）\n${recall.slice(0, cap)}\n（优先依据它作答；素材与题目冲突时以题目为准，并说明冲突。）`,
     );
   }
   if (input.webLines?.length) {

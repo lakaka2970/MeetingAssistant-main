@@ -129,6 +129,22 @@ Windows 两个包功能一致；Linux 配置目录是 `~/.config/MeetingAssistan
 > 代价说清楚：稳定前缀里加了口吻与忠实度约束，**升级后服务商侧的前缀缓存会冷一次**。之后只要
 > 你不改设置，字节就不再变。
 
+### 四、首字更快、术语更准（默认生效）
+
+三件事都落在「说完 → 看到答案」这条链上，都会**改变默认行为**，所以每条都写了怎么关回去。
+
+| 改动 | 默认 | 怎么关 | 你要付出的东西 |
+|---|---|---|---|
+| **提前作答**：一问完就发请求，如果他还在继续说，撤销并合并成一个问题重问 | **开**（v1.0.3 是关） | 设置 → 通用 → 提前作答 | 猜错时可能多一次计费调用（最多连续撤销 2 次；已经显示出来的答案不会被撤回） |
+| **知识库分档注入**：检索到的资料按置信度决定注入多少、用什么口气 | **开** | 设置 → 知识库 → 分档注入 | 弱相关时资料只给 600 字而不是 2000 字，若真的该用而判成弱相关，模型看到的东西更少 |
+| **领域术语表**：把知识库里的术语与缩写提前交给识别引擎 | **开** | 设置 → 语音识别 → 领域术语表 | 词表过大反而会降低常规词准确率；本机按 15 个上限裁剪 |
+
+提前作答省的是**固定等 1100 ms**那一段：以前每句话关闭后都要干等 1.1 秒确认「他说完了」，现在先发请求、说错了再撤。这一版把它的默认值打开了，因为默认关等于把这 1.1 秒白送。诊断报告里新增一行 `Speculative ask: fired=… replaced=… retract=…%`，跑几场会就能看出撤销率；觉得不划算随时关掉。
+
+分档注入修的是一个具体的错：以前只要检索到任何东西（哪怕相关度只有 0.2），提示词都会写「项目、代码、数字以资料为准」——等于要求模型把噪声当事实念出来。现在弱相关的资料会明说「可能相关，仅在确实对得上时采用」，并且不再吃满 2000 字（那是**未缓存**的 prefill，直接加在首字上）。
+
+术语表是唯一**零延迟**的准确率手段：引擎在建立连接时就收到词表，不需要事后再纠一遍。来源是你绑定的知识库（术语别名、小节关键词）、已导入的资料、以及设置里手写的补充。
+
 ### 谁应该升级
 
 - 依赖托盘「检查更新」的人：现在它才真的在工作。
@@ -153,6 +169,9 @@ Windows 两个包功能一致；Linux 配置目录是 `~/.config/MeetingAssistan
   - `v1.0.2...v1.0.3` 里 Windows 的隐身路径一行没改，所以不是这一版的回归。
   - 黑矩形连窗口自身的透明边框一起涂黑，而应用从不绘制纯黑像素（面板深色 `22,26,34`、浅色 `246,248,251`）→ 不是本地渲染坏掉，而是捕获那侧退化成"按窗口矩形涂黑"。
   - **缺的一手数据**：看到黑块那台机器用的会议软件、共享整屏还是单个窗口、Windows 版本。没有这些数据，任何针对它的改动都是猜测。
+- **默认值变了，但撤销率还没在真实会议上量过**：提前作答现在默认开，撤销率与重复计费增量要跑 3 场会才有数（诊断报告里有计数）。任何一场觉得答案开始在屏幕上跳来跳去，就关掉它。分档注入的阈值（0.55 / 0.35 / 0.30）是本机初值，`npm run kb:eval` 在本机跑不了（没绑知识库），所以是观察一周再定的默认。
+- **术语表在两个维度上没实测**：真实录音的转写对比、以及词表 5 / 10 / 15 / 30 个的拐点。云端是否接受 `input.context`（子业务空间）也没验。护栏是有的——`input.context` 只发给 `fun-asr`，`hotwords` 只发给本机 sidecar，两条都有单测；被丢弃时会打一行日志，不会静默。
+- **Windows 上的 ASR 端到端脚本有了，但云端基线还没测**：`npm run latency:asr:win` 是本版新增的（以前只有 Linux 版），它需要你自己的 `MC_RT_KEY`；不给 Key 时会明确报错而不是给出一个假数字。测量链路本身用一个已知 400 ms 延迟的本地模拟服务验证过。
 - 自动更新的**真机覆盖安装验收**（装一次、看版本号变化、看数据是否完好）在本机仍未完成：它需要真的覆盖安装一次（`nsis.oneClick: true` + 当前用户安装，所以是静默覆盖、**不会弹 UAC**），等用户放行后再做。本版已完成的是这些：
   - 真实 `npm run dist:win` 构建产出了 `latest.yml`（含 SHA-512 与大小）与包内 `resources/app-update.yml`，内容已读回核对；`app-update.yml` 里**没有** `publisherName`，因此 electron-updater 不执行 Authenticode 校验——"未签名"在代码里的真实含义就是这个，没有更多。
   - `npm run smoke:updater` 用打包后的应用真的走到了库那一层：读完 feed、发出请求、把结果如实报出来。当前报的是
@@ -191,12 +210,31 @@ Tables render at last: markdown tables used to print their pipes into wrapped pr
 
 And it is faster: text-only answers no longer take the non-streaming vision detour when 视觉回答 is on (only prompts that actually carry an image do), prefix prewarm is back, free ask's system head is byte-stable across questions so the provider prefix cache starts hitting from the second question, history is clamped by a total budget that keeps the latest turn intact, and an empty completion is retried once. The cost, stated plainly: the stable prefix gained the voice and faithfulness constraints, so every provider-side prefix cache goes cold once on upgrade — after that it only moves if you change a setting.
 
+### First token sooner, terms more accurate (on by default)
+
+Three changes on the "he stopped talking → I see an answer" path. Each one changes a default, so each ships with the way back.
+
+| Change | Default | Turn it off | What it costs you |
+|---|---|---|---|
+| **Answer early**: send the request the moment a question closes; if he keeps talking, retract and re-ask the merged question | **on** (off in v1.0.3) | Settings → General → Answer early | a wrong guess may cost one billed call (at most 2 retractions in a row; an answer already on screen is never withdrawn) |
+| **Tiered knowledge-base injection**: how much retrieved material goes in, and how strongly it is worded, follows its confidence | **on** | Settings → Knowledge → Tiered injection | weak material is cut from 2000 to 600 chars, so a wrong "weak" call gives the model less to work with |
+| **Domain term list**: your technical terms and abbreviations are handed to the ASR engine up front | **on** | Settings → Speech → Domain terms | too long a list lowers ordinary-word accuracy; it is cut to 15 here |
+
+"Answer early" buys back the **fixed 1100 ms** wait: every closed sentence used to sit for 1.1 s just to confirm he had finished. Now the request goes out and is retracted if he continues. It ships on because shipping it off donated that 1.1 s for nothing. The diagnostics report gains a line — `Speculative ask: fired=… replaced=… retract=…%` — so a few meetings tell you whether the retractions are worth it.
+
+Tiered injection fixes a specific error: before, ANY retrieved block (even one at 0.2 relevance) was introduced with 「项目、代码、数字以资料为准」 — an instruction to read noise out as fact. Weak material is now labelled as possibly relevant and is capped at 600 chars instead of 2000 — and those 2000 were **uncached** prefill, charged straight to the first token.
+
+The term list is the only **zero-latency** accuracy knob: the engine receives it when the session opens, so nothing has to be corrected afterwards. Sources are the bound knowledge base, your imported documents, and the extra terms you type in Settings.
+
 ### Known issues and what was not tested
 
 - **The semantic index is not ready out of the box**: the first **Build semantic index** press downloads bge-m3 (~620 MB). If it cannot download or the machine cannot run ONNX, retrieval falls back to lexical only — usable, but cross-domain collisions stay. A crash mid-way resumes rather than starting over.
 - **The answer style changed and cannot be switched off separately**: 精简 and 标准 now require "explain in prose; at most 3 lines of code when unavoidable". For full snippets, pick 详细. Table rendering is a safety net only — the style directives still tell short answers not to use tables.
 - **The prepared-answer bar got stricter**: without shared wording a hit needs cosine ≥ 0.80 (measured true paraphrases sit at ≥0.87). That is what stops an adjacent-but-different answer being read out; the cost is that a rare, completely reworded paraphrase can miss, in which case the model still answers, just without your prepared text.
 - **Stealth (🕶) still shows as a solid black rectangle in some machines' full-screen shares instead of hiding the window. This release changes no stealth code.** Measured here (Windows 11 26200, Electron 41, the real v1.0.3 app): the window's `GetWindowDisplayAffinity` is `WDA_EXCLUDEFROMCAPTURE`, and both GDI BitBlt and the OS screen-capture API sampled it as *absent* across two hide→show round trips filmed at 30fps, matching the desktop baseline at the same pixel after the app was killed; the HWND is never recreated. Nothing in `v1.0.2...v1.0.3` touched the Windows stealth path. The slab covers the window's own transparent border too, and the app never paints pure black (panels are `22,26,34` / `246,248,251`), so the black is substituted on the capture side, not rendered locally. Missing evidence: which meeting client, full screen or single window, which Windows build, on the machine that sees it.
+- **The new defaults are on, but the retraction rate has not been measured on real meetings.** Answer-early needs ~3 meetings before its retract rate and duplicate-billing delta mean anything (the counts are in the diagnostics report). If answers start visibly jumping on screen, turn it off. The tier thresholds (0.55 / 0.35 / 0.30) are initial values: `npm run kb:eval` cannot run on this profile (no knowledge base bound), so the defaults are set to be observed for a week first.
+- **The term list is untested in two dimensions**: transcription comparison on real audio, and the sweet spot at 5 / 10 / 15 / 30 terms. Whether a sub-workspace cloud account accepts `input.context` is also unverified. The guard rails are tested — `input.context` goes to `fun-asr` only, `hotwords` to the local sidecar only — and a dropped list prints a log line rather than vanishing silently.
+- **A Windows end-to-end ASR script now exists, but the cloud baseline has not been measured.** `npm run latency:asr:win` is new in this version (Linux only, before). It needs your own `MC_RT_KEY` and fails loudly without one rather than reporting a made-up number; the measurement path itself is verified against a local mock with a known 400 ms delay.
 - The **real overwrite-install acceptance** (install once, confirm the version changes and the data survives the UAC prompt) has not been run — it needs a live install on this machine. What has been verified:
   - a real `npm run dist:win` produced `latest.yml` (SHA-512 + size) and the packaged `resources/app-update.yml`, both read back; the manifest carries **no `publisherName`**, which is what "unsigned" actually means in code here — electron-updater performs no Authenticode check.
   - `npm run smoke:updater` drives the packaged app all the way into the library: it reads the feed, makes the request and reports the answer. Today that answer is `Cannot find latest.yml in the latest release artifacts … 404`, because the newest published release (v1.0.3) is untagged and carries no `latest.yml`. The path works only once CI publishes a tagged release with the manifest, which is what this version's workflow change does.

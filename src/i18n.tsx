@@ -286,6 +286,10 @@ const zh = {
     autoKbFailed: (msg: string) => `构建失败：${msg}`,
     seedHint:
       '为已绑定的知识库建立向量索引，启用"词法+语义"融合检索——纠正 costmap↔C++ map、观察者↔工厂 这类跨域词撞车，提升回答准确性。用本地嵌入模型一次性建立，之后离线可用。',
+    tieredTitle: '检索增强（分档注入）',
+    tieredLabel: '按置信度决定注入多少资料',
+    tieredHint:
+      '强相关时照旧注入 2000 字并作为事实依据；弱相关只注入 600 字，并明确告诉模型「可能相关，对不上就不要用」。关掉则恢复旧行为（不论相关度都注入 2000 字并当作事实依据）。',
     seedBtn: '建立语义索引（提升准确性）',
     seedProgress: (done: number, total: number) => `向量化 ${done}/${total}`,
     seedDone: (n: number) => `语义索引完成：${n} 个语块已入库，检索现为词法+语义融合。`,
@@ -822,9 +826,9 @@ const zh = {
     examPreferOcr: '优先本地 OCR 读题',
     examPreferOcrHint: '先离线识别文字再提问；识别失败自动回退视觉模型。',
     examWebFallback: '题库与本地模型都没把握时联网兜底',
-    speculativeAsk: '提前作答（实验）',
+    speculativeAsk: '提前作答',
     speculativeAskHint:
-      '对方一问完就发请求，如果他还在继续说则撤销并合并重问，可省约 1.1 秒首字等待。猜错时会浪费一次调用（可能计费），默认关闭。',
+      '对方一问完就发请求，如果后面接着又说了一句，就撤销并合并成一个问题重问，可省约 1.1 秒首字等待。猜错时可能多一次计费调用（最多连续撤销 2 次，已经显示出来的答案不会被撤回）。默认开启，可随时关闭。',
     webSearchNoKeyWarn: '联网搜索已开启但还没有 API Key：知识库未命中时会静默跳过联网，只由模型自身作答。',
     hotkeyInvalid: (keys: string) =>
       `快捷键格式无效：${keys}。请用「修饰键+按键」（如 Control+Alt+S），或单独的 F1–F24 / 媒体键。`,
@@ -1118,6 +1122,10 @@ const en: Dict = {
     autoKbFailed: (msg: string) => `Build failed: ${msg}`,
     seedHint:
       'Build a vector index over the bound KB to enable lexical+semantic fused retrieval — fixes cross-domain term collisions (costmap↔C++ map, observer↔factory) and improves answer accuracy. Uses the local embedding model once, then works offline.',
+    tieredTitle: 'Retrieval-augmented answers (tiered)',
+    tieredLabel: 'Size the recalled material by confidence',
+    tieredHint:
+      'A strong match is injected at 2000 chars and treated as fact, as before. A weak one is cut to 600 chars and explicitly labelled possibly-relevant. Turn it off to restore the old behaviour: 2000 chars at any relevance, always presented as fact.',
     seedBtn: 'Build semantic index (accuracy)',
     seedProgress: (done: number, total: number) => `Embedding ${done}/${total}`,
     seedDone: (n: number) => `Semantic index done: ${n} chunks stored; retrieval now fuses lexical+semantic.`,
@@ -1660,9 +1668,9 @@ const en: Dict = {
     examPreferOcr: 'Prefer local OCR',
     examPreferOcrHint: 'Read the text offline before asking; falls back to the vision model on failure.',
     examWebFallback: 'Web-search fallback when neither the bank nor the model is sure',
-    speculativeAsk: 'Answer early (experimental)',
+    speculativeAsk: 'Answer early',
     speculativeAskHint:
-      'Sends the request the moment the question closes and retracts + re-asks it if the other side keeps talking — about 1.1 s less waiting before the first token. A wrong guess discards a call that may still be billed, so this is off by default.',
+      'Sends the request the moment a question closes and retracts + re-asks it if the other side keeps talking — about 1.1 s less waiting before the first token. A wrong guess may cost one extra billed call (at most 2 retractions in a row; an answer already on screen is never withdrawn). On by default; turn it off any time.',
     webSearchNoKeyWarn:
       'Web search is on but no API Key is stored: knowledge-base misses silently skip the web and answer from the model alone.',
     hotkeyInvalid: (keys: string) =>
