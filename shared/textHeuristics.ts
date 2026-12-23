@@ -30,7 +30,7 @@ const SMALLTALK =
 
 /** experience / motivation / self-intro — answer with STAR from the resume */
 const BEHAVIORAL =
-  /(自我介绍|介绍(一下)?(你|您)?自己|(为什么|为啥).{0,12}(离职|离开|跳槽|换工作|来我们|选我们|选择我们|加入|应聘|投递)|离职原因|优点|缺点|优劣势|印象(最|比较)深|最有成就|最(大|难)的(挑战|困难|失败)|挑战.*(怎么|如何)|失败的?经历|和?同事.*(冲突|分歧|矛盾)|团队(合作|协作|冲突)|怎么(带|管理)团队|压力.*(怎么|如何)|加班怎么看|职业(规划|发展)|未来.*规划|期望薪|薪资(要求|期望)|还有什么(问题|想问)|tell me about yourself|why (do|did|would) you (want|leave|join|choose)|(greatest|biggest) (strength|weakness|challenge|failure)|a time (when|you)|conflict with|career (plan|goal)|salary expectation)/i;
+  /(自我介绍|介绍(一下)?(你|您)?自己|介绍(一下)?(你|您)?(做过|负责过|参与过)?[^。！？]{0,8}项目|做过(什么|哪些|哪几个)项目|项目(经历|经验)|最有挑战.{0,6}项目|(为什么|为啥).{0,12}(离职|离开|跳槽|换工作|来我们|选我们|选择我们|加入|应聘|投递)|离职原因|优点|缺点|优劣势|印象(最|比较)深|最有成就|最(大|难)的(挑战|困难|失败)|挑战.*(怎么|如何)|失败的?经历|和?同事.*(冲突|分歧|矛盾)|团队(合作|协作|冲突)|怎么(带|管理)团队|压力.*(怎么|如何)|加班怎么看|职业(规划|发展)|未来.*规划|期望薪|薪资(要求|期望)|还有什么(问题|想问)|tell me about yourself|why (do|did|would) you (want|leave|join|choose)|(greatest|biggest) (strength|weakness|challenge|failure)|a time (when|you)|conflict with|career (plan|goal)|salary expectation)/i;
 
 /** knowledge / design / algorithm — answer with idea → key points → complexity */
 const TECHNICAL =

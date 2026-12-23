@@ -211,6 +211,12 @@ export class VectorStore {
   private records: RagRecord[] = [];
   private vectors = new Map<number, Float32Array>();
   private nextId = 1;
+  /** bumped on every mutation so derived indexes (e.g. lexical) can invalidate */
+  private rev = 0;
+
+  get revision(): number {
+    return this.rev;
+  }
 
   /**
    * `onDirty` is a notice, not a write: the owner decides when the (expensive)
@@ -261,6 +267,7 @@ export class VectorStore {
     };
     this.records.push(record);
     this.vectors.set(record.id, chunk.embedding);
+    this.rev++;
     this.onDirty();
     return record;
   }
@@ -279,7 +286,10 @@ export class VectorStore {
       }
       return true;
     });
-    if (removed > 0) this.onDirty();
+    if (removed > 0) {
+      this.rev++;
+      this.onDirty();
+    }
     return removed;
   }
 

@@ -75,6 +75,8 @@ export function PromptFocus({
 }) {
   const t = useT();
   const inputRef = useRef<HTMLInputElement>(null);
+  /** last free ask actually sent, for the double-submit guard in submit() */
+  const lastSubmitRef = useRef<{ text: string; at: number } | null>(null);
   const [editing, setEditing] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [pinnedId, setPinnedId] = useState<string | null>(null);
@@ -90,6 +92,14 @@ export function PromptFocus({
   const submit = () => {
     const q = inputRef.current?.value.trim();
     if (!q) return;
+    // A double Enter (or Enter + the button) must not buy two paid answers.
+    // Observed once on 2026-12-23: two requests for one question, the second
+    // one rendering a second turn. Same text inside a short window is a
+    // duplicate; a different question, or the same one later, still goes out.
+    const now = Date.now();
+    const last = lastSubmitRef.current;
+    if (last && last.text === q && now - last.at < 2000) return;
+    lastSubmitRef.current = { text: q, at: now };
     onFreeAsk(q);
     if (inputRef.current) inputRef.current.value = '';
   };

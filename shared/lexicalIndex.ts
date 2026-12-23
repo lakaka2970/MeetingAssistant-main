@@ -96,6 +96,12 @@ export interface SearchOptions {
   limit?: number;
   /** drop hits below this weighted token coverage (default 0.34) */
   minCover?: number;
+  /**
+   * For paragraph recall (RAG) rather than verbatim quiz-bank matching: skip the
+   * rare-token / containment requirement and filter by coverage alone. Callers
+   * must apply their own confidence gate (e.g. planRagTier) downstream.
+   */
+  relaxed?: boolean;
 }
 
 interface Posting {
@@ -239,8 +245,10 @@ export class LexicalIndex<T extends LexicalDoc = LexicalDoc> {
       // the model adjudicates, and a wrong letter never gets printed as one.
       const sameLength = qLen >= sLen * 0.6 && sLen >= qLen * 0.6;
       const containment = (docInQuery && sLen >= 8) || (queryInDoc && (sameLength || qLen >= 40));
-      if (!containment && !discriminative) continue;
-      if (shortQuery && !containment && cover < 0.85) continue;
+      if (!opts.relaxed) {
+        if (!containment && !discriminative) continue;
+        if (shortQuery && !containment && cover < 0.85) continue;
+      }
       // different numbers ⇒ different 资料分析 question, however similar the prose
       if (qNums.length) {
         const d = this.nums[idx];

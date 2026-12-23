@@ -28,6 +28,7 @@ import { QA_DIRECT_MIN_COSINE, selectQaHits, type QaHitView } from './qaSelect';
 import { KbRetrieval } from './kbRetrieval';
 import { SUMMARIES_PER_RETRIEVAL, belongsToDoc, isSummaryRecord } from './summaries';
 import { planRagTier, questionOverlap, type TierPlan } from '../../shared/ragTiers';
+import { LexicalIndex } from '../../shared/lexicalIndex';
 
 export { QA_DIRECT_MIN_COSINE, QA_DIRECT_MIN_LEXICAL } from './qaSelect';
 
@@ -216,6 +217,12 @@ export function writeIndexFileAtomic(filePath: string, json: string): void {
 export class RagService {
   private embedder: EmbedClient;
   private store: VectorStore | null = null;
+  /** lexical index over vector-store records for cold-start fallback (no model needed) */
+  private storeLex: {
+    store: VectorStore;
+    rev: number;
+    promise: Promise<LexicalIndex<{ id: string; stem: string; extra: string; rec: RagRecord }>>;
+  } | null = null;
   private ingestor: RagIngestor | null = null;
   private notesManager: CustomNotesManager;
   private storeLoaded = false;
@@ -324,6 +331,14 @@ export class RagService {
   /** spawn the embed worker (no-op when ready); false = RAG unusable right now */
   async ensureReady(): Promise<boolean> {
     if (!this.deps.getSettings().enabled) return false;
+    // Kick off lexical warm-up in parallel with the slow (10–20 s) embedder
+    // load so even the very first question during model warm-up hits lexical
+    // data rather than an empty knowledge base. Never let a parse error reject
+    // ensureReady (that belongs to the vector path below).
+    const timer = setImmediate(() => {
+      void this.ensureStoreLexIndex().catch(() => undefined);
+    });
+    if (typeof timer === 'object' && 'unref' in timer) timer.unref();
     const s = this.deps.getSettings();
     try {
       await this.embedder.ensure({
@@ -469,6 +484,71 @@ export class RagService {
    * the embedder is not ready: it needs no model, so a cold or offline machine
    * still gets grounded answers instead of silence.
    */
+  /**
+   * Cold-start fallback over the vector store's OWN records (user-imported
+   * files live here, not in the external kbIndex folder). Without it, the
+   * embedder's ~10–20 s model load window returned zero hits whenever kbIndex
+   * was empty — and the model then invented a project the user never did.
+   * Pure lexical matching: no embedder needed, sub-millisecond once built.
+   */
+  private ensureStoreLexIndex(): Promise<LexicalIndex<{ id: string; stem: string; extra: string; rec: RagRecord }>> {
+    const store = this.ensureStore();
+    if (!this.storeLex || this.storeLex.store !== store || this.storeLex.rev !== store.revision) {
+      const recs = store.allRecords();
+      const rev = store.revision;
+      // Build in slices so the 12k-record index never blocks the main-process UI
+      // for a whole second; concurrent callers share the same promise.
+      const promise = (async () => {
+        const index = new LexicalIndex<{ id: string; stem: string; extra: string; rec: RagRecord }>();
+        for (let i = 0; i < recs.length; i++) {
+          const r = recs[i];
+          if (r.source !== 'fact') {
+            if (r.source === 'qa') {
+              const qa = parseQaRecord(r.text);
+              index.add({
+                id: String(r.id),
+                stem: qa.question || r.text.slice(0, 120),
+                extra: qa.answer || r.text,
+                rec: r,
+              });
+            } else {
+              index.add({ id: String(r.id), stem: r.ref ?? '', extra: r.text, rec: r });
+            }
+          }
+          if (i % 400 === 399) await new Promise((res) => setImmediate(res));
+        }
+        return index;
+      })();
+      this.storeLex = { store, rev, promise };
+    }
+    return this.storeLex.promise;
+  }
+
+  private async searchStoreLexical(q: string, limit: number, sessionId?: string): Promise<MergedHitView[]> {
+    const index = await this.ensureStoreLexIndex();
+    const hits = index.search(q, {
+      limit: Math.max(limit * 8, 40),
+      minCover: 0.15,
+      relaxed: true,
+    });
+    // Rank by questionOverlap — the SAME signal planTier uses to grade the
+    // tier — so ranking and confidence cannot disagree (token-level cover gets
+    // diluted by generic question-tail bigrams like 是什/什么).
+    const ranked: { view: MergedHitView; ov: number }[] = [];
+    for (const h of hits) {
+      const r = h.doc.rec;
+      if (r.sessionId && r.sessionId !== sessionId) continue;
+      const ov = questionOverlap(q, r.text);
+      if (ov <= 0) continue;
+      ranked.push({
+        ov,
+        view: { text: r.text, source: r.source, ref: r.ref, score: Number(h.score.toFixed(4)) },
+      });
+    }
+    ranked.sort((a, b) => b.ov - a.ov || b.view.score - a.view.score);
+    return ranked.slice(0, limit).map((x) => x.view);
+  }
+
   async retrieve(query: string, sessionId?: string, topK?: number): Promise<RetrieveResult> {
     const t0 = Date.now();
     const q = query.trim();
@@ -487,17 +567,25 @@ export class RagService {
       score: h.score,
     }));
     if (this.embedder.state !== 'ready') {
-      // KB-1: a blocked tier must return no hits, not "hits the caller filters".
-      // The web fallback keys off "nothing was injected" — handing back text
-      // whose tier says `none` would suppress the search and inject nothing.
-      const kbTier = this.planTier(q, s, kbHits, []);
-      const blocked = kbTier.tier === 'none';
+      // Cold-start window: combine external pre-chunked KB with lexical hits
+      // from the vector store's imported files so user material is not silent
+      // while bge-m3 loads.
+      const storeLexHits = await this.searchStoreLexical(q, limit * MERGE_OVERFETCH, sessionId);
+      const lexHits = mergeRetrieved<MergedHitView>(
+        [
+          { items: kbAsView, key: (h) => `kb:${h.ref}:${h.text.slice(0, 40)}` },
+          { items: storeLexHits, key: (h) => `s:${h.source}:${h.ref}:${h.text.slice(0, 40)}` },
+        ],
+        limit,
+      );
+      const lexTier = this.planTier(q, s, lexHits, []);
+      const blocked = lexTier.tier === 'none';
       return {
-        hits: blocked ? [] : kbAsView,
+        hits: blocked ? [] : lexHits,
         facts: [],
         qa: [],
         conflicts: blocked ? [] : kbHits.filter((h) => h.conflicting).map((h) => h.ref),
-        tier: kbTier,
+        tier: lexTier,
         ms: Date.now() - t0,
       };
     }

@@ -1190,6 +1190,8 @@ export interface LlmAskPayload {
   freeQuestion?: string;
   /** recent transcript lines, oldest first */
   recentTranscript: string[];
+  /** parallel speaker tags for recentTranscript ('them' = interviewer, 'me' = user) */
+  recentSpeakers?: string[];
   /** reply language for segment/continuous/free (translate is always zh) */
   answerLang?: AnswerLang;
   /** prior Q&A turns for session coherence (oldest first) */

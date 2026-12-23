@@ -302,6 +302,7 @@ export function App() {
         question: mode === 'free' ? undefined : question,
         freeQuestion: mode === 'free' ? text : undefined,
         recentTranscript: segs.slice(-30).map((s) => s.text),
+        recentSpeakers: segs.slice(-30).map((s) => s.speaker ?? 'them'),
         answerLang: answerLangRef.current,
         history: mode === 'translate' ? undefined : buildHistory(),
         // upgrade P0: scope RAG retrieval to this session's material

@@ -26,11 +26,13 @@ describe('free-ask answer style and voice', () => {
     expect(sys).toContain('知识库');
   });
 
-  it('requires faithfulness to recalled material and forbids fabrication', () => {
+  it('requires faithfulness with clear source priority and forbids fabrication', () => {
     const sys = buildAnswerMessages({ ...base })[0].content as string;
-    expect(sys).toContain('核心结论与关键术语');
-    expect(sys).toContain('不得改写或省略');
-    expect(sys).toContain('不得编造材料之外');
+    expect(sys).toContain('关键术语');
+    expect(sys).toContain('数字不改写');
+    expect(sys).toContain('忠于资料');
+    expect(sys).toContain('以我的答案为准');
+    expect(sys).toContain('不擅自添加资料没有的机制或指标');
   });
 
   it('keeps the system prefix byte-stable across questions (prefix-cache safety)', () => {
@@ -88,6 +90,21 @@ describe('retrievalQuery follow-up expansion', () => {
   it('strips the free-mode reference wrapper from the prior turn', () => {
     const wrapped = [{ role: 'user' as const, content: '【知识库召回】块A\n\n问题：vector 扩容机制' }];
     expect(retrievalQuery('那迭代器呢？', wrapped)).toBe('那迭代器呢？ vector 扩容机制');
+  });
+
+  it('multi-turn free history (question first + rule line + refs) contributes only the question line', () => {
+    const multi = buildAnswerMessages({
+      ...base,
+      freeQuestion: 'Redis 的持久化有哪几种方式？',
+      ragContext: ['一大段关于 AOF RDB 的知识库召回文字'],
+      history: hist,
+    });
+    const priorUser = multi[multi.length - 1].content as string;
+    // feed THAT user message back as the previous turn of a follow-up
+    const q = retrievalQuery('那它有什么缺点？', [{ role: 'user', content: priorUser }]);
+    expect(q).toBe('那它有什么缺点？ Redis 的持久化有哪几种方式？');
+    expect(q).not.toContain('本题优先');
+    expect(q).not.toContain('知识库召回');
   });
 
   it('returns the question unchanged when there is no history', () => {

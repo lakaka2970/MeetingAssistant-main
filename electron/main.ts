@@ -15,7 +15,7 @@ import {
   session,
   shell,
 } from 'electron';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { spawn } from 'child_process';
 import { release } from 'os';
 import { join } from 'path';
@@ -47,7 +47,7 @@ import { KnowledgeStore } from './knowledge';
 import { KnowledgeFileStore } from './knowledgeFiles';
 import { SessionStore, asSessionsFile } from './sessions';
 import { RagService, MIN_QUERY_CHARS, type RetrieveResult } from './rag/service';
-import type { TierPlan } from '../shared/ragTiers';
+import { isQuestionBankRef, type TierPlan } from '../shared/ragTiers';
 import { createLibraryImporter, emptyImportResult } from './rag/library';
 import { buildAutoKb } from './rag/autoKb';
 import { SpeculativeCache, after, specKey } from './rag/speculative';
@@ -76,6 +76,7 @@ import { parseSingleQuestion, type BankEntry } from '../shared/bankParse';
 import { decideBankAnswer, formatBankBlock, type ExamSubMode } from '../shared/bankStore';
 import { parseCheckOutput, shouldRunCheck } from '../shared/answerCheck';
 import { buildPersonaBlock, defaultPersona, parsePersona } from '../shared/persona';
+import { offThinkingOption } from '../shared/thinking';
 import { GATE_TIMEOUT_MS, gateMessages, heuristic, parseVerdict, GateMemory } from '../shared/questionGate';
 import { decideShotWeb, shouldRaiseLocalExamWindow } from '../shared/shotWeb';
 import type { SpecAskStats } from '../shared/specAskStats';
@@ -1015,6 +1016,16 @@ function bootstrap(): void {
     }
   }
 
+  // Short utility LLM calls (gate, correction, memo, translation) must NOT
+  // inherit the model's default HIGH thinking: DeepSeek counts reasoning inside
+  // max_tokens (a 6-token gate cap would return an empty verdict string).
+  const toolNoThinking = () =>
+    offThinkingOption(
+      settings.data.llm.baseUrl,
+      settings.data.llm.model,
+      findPresetByEndpoint(settings.data.llm.baseUrl, settings.data.llm.model, 'text-llm')?.thinking,
+    );
+
   function createWindow(): void {
     // Linux gets a solid window: see shared/platform.ts overlayAlphaSupported
     const alpha = overlayAlphaSupported(process.platform);
@@ -1602,7 +1613,7 @@ function bootstrap(): void {
         const r = await chatOnce(
           { baseUrl: settings.data.llm.baseUrl, model: settings.data.llm.model, apiKey },
           buildPrewarmMessages(prefix),
-          { maxTokens: 1 },
+          { maxTokens: 1, thinking: toolNoThinking() },
         );
         console.log(
           `[prewarm] ${reason}: cache_hit=${r.usage?.prompt_cache_hit_tokens ?? '?'} cache_miss=${r.usage?.prompt_cache_miss_tokens ?? '?'} prompt=${r.usage?.prompt_tokens ?? '?'}`,
@@ -1667,7 +1678,7 @@ function bootstrap(): void {
         const r = await chatOnce(
           { baseUrl: settings.data.llm.baseUrl, model: settings.data.llm.model, apiKey },
           buildPersonaDraftMessages({ resume, jd, lang: settings.data.llm.answerLang }),
-          { maxTokens: 600, temperature: 0.3 },
+          { maxTokens: 600, temperature: 0.3, thinking: toolNoThinking() },
         );
         const text = finalizePersonaDraft(r.text);
         if (!text) return { error: T().personaDraftEmpty };
@@ -2936,7 +2947,7 @@ function bootstrap(): void {
         const r = await chatOnce(
           llmCfg,
           buildPersonaResearchMessages(role, p?.company, webLines),
-          { maxTokens: 700, temperature: 0.2 },
+          { maxTokens: 700, temperature: 0.2, thinking: toolNoThinking() },
         );
         const json = r.text.slice(r.text.indexOf('{'), r.text.lastIndexOf('}') + 1);
         const persona = parsePersona(JSON.parse(json));
@@ -2978,6 +2989,7 @@ function bootstrap(): void {
           {
             maxTokens: Math.min(400, Math.max(64, line.length * 2)),
             temperature: 0,
+            thinking: toolNoThinking(),
             signal: ac.signal,
           },
         );
@@ -3021,7 +3033,7 @@ function bootstrap(): void {
             apiKey: apiKey ?? '',
           },
           gateMessages(line, (p?.recent ?? []).slice(-6)),
-          { maxTokens: 6, temperature: 0, signal: ac.signal },
+          { maxTokens: 6, temperature: 0, signal: ac.signal, thinking: toolNoThinking() },
         );
         const verdict = parseVerdict(r.text) ?? 'answer';
         gateMemory.set(line.slice(0, 120), verdict);
@@ -3262,8 +3274,21 @@ function bootstrap(): void {
       // pipeline-latency ④: the whole ask is timed against this; ttft is the
       // number the user actually feels (question received → first token out)
       const askT0 = Date.now();
+      // A second ask while one is still streaming is either a deliberate
+      // follow-up or a double submit. It used to be invisible, which is how a
+      // duplicated question went unnoticed on 2026-12-23; log it so the next
+      // occurrence says which it was.
+      if (llmControllers.size > 0) {
+        console.warn(
+          `[llm] new request while ${llmControllers.size} still in flight (mode=${payload.mode}, session=${payload.sessionId ?? '-'})`,
+        );
+      }
       llmControllers.set(payload.requestId, ac);
       const isTranslate = payload.mode === 'translate';
+      /** hard output backstop for this answer; also how truncation is detected */
+      const answerMaxTokens = isTranslate
+        ? undefined
+        : RICHNESS_MAX_TOKENS[settings.data.llm.answerRichness ?? DEFAULT_RICHNESS];
       // session dual-slot material first; the global default KB only fills in
       // when the session has nothing (translate stays a clean pass-through)
       const hasMaterial = !!(payload.resume || payload.jd || payload.background);
@@ -3357,8 +3382,10 @@ function bootstrap(): void {
         // i.e. exactly the pre-KB-1 flow.
         ragTier = r.tier;
         if (r.hits.length) {
-          ragContext = r.hits.map(
-            (h: RagHitView) => `[${h.source}${h.ref ? '|' + h.ref : ''}] ${h.text}`,
+          ragContext = r.hits.map((h: RagHitView) =>
+            h.source === '知识库' || isQuestionBankRef(h.ref)
+              ? `[参考题集|${h.ref ?? h.source}] ${h.text}`
+              : `[资料|${h.ref ?? h.source}] ${h.text}`,
           );
         } else if (!top && q.length >= MIN_QUERY_CHARS) {
           // a real question the knowledge base has nothing on — the web.
@@ -3389,6 +3416,7 @@ function bootstrap(): void {
         question: payload.question,
         freeQuestion,
         recentTranscript: payload.recentTranscript,
+        recentSpeakers: payload.recentSpeakers,
         answerLang: payload.answerLang ?? settings.data.llm.answerLang,
         richness: settings.data.llm.answerRichness,
         expertise: settings.data.llm.answerExpertise,
@@ -3462,7 +3490,7 @@ function bootstrap(): void {
               apiKey: primary.apiKey ?? '',
             },
             supplementMessages(webQuestion, mainText, formatWebLines(w.hits)),
-            { maxTokens: 400, temperature: 0.3, signal: ac.signal },
+            { maxTokens: 400, temperature: 0.3, signal: ac.signal, thinking: toolNoThinking() },
           );
           const text = s.text.trim();
           if (text && !isNoSupplement(text)) {
@@ -3499,9 +3527,7 @@ function bootstrap(): void {
               messages,
               // hard backstop so the standard rung cannot drift into an essay;
               // translate stays an uncapped pass-through
-              maxTokens: isTranslate
-                ? undefined
-                : RICHNESS_MAX_TOKENS[settings.data.llm.answerRichness ?? DEFAULT_RICHNESS],
+              maxTokens: answerMaxTokens,
               onDelta: (text: string) => {
                 if (ttftMs === undefined) ttftMs = Date.now() - askT0;
                 sendEv({ requestId: payload.requestId, kind: 'delta', text });
@@ -3538,9 +3564,24 @@ function bootstrap(): void {
           const u = r.usage;
           if (u) {
             // prewarm acceptance signal: after a warm, hit ≈ prefix length
+            const reasoningTokens = u.completion_tokens_details?.reasoning_tokens ?? 0;
             console.log(
-              `[llm] done mode=${payload.mode} cache_hit=${u.prompt_cache_hit_tokens ?? '?'} cache_miss=${u.prompt_cache_miss_tokens ?? '?'}`,
+              `[llm] done mode=${payload.mode} cache_hit=${u.prompt_cache_hit_tokens ?? '?'} cache_miss=${u.prompt_cache_miss_tokens ?? '?'} completion=${u.completion_tokens ?? '?'} reasoning_tokens=${reasoningTokens}`,
             );
+            // A cap hit mid-sentence is the one answer the reader cannot
+            // finish. The caps were raised and the directives now demand a
+            // complete last sentence (shared/answerStyle.ts); this line is how
+            // we learn whether that was enough. reasoning_tokens matters
+            // because DeepSeek counts thinking inside max_tokens.
+            if (
+              answerMaxTokens &&
+              typeof u.completion_tokens === 'number' &&
+              u.completion_tokens >= answerMaxTokens
+            ) {
+              console.warn(
+                `[llm] TRUNCATED mode=${payload.mode} completion_tokens=${u.completion_tokens} maxTokens=${answerMaxTokens} reasoning_tokens=${reasoningTokens}`,
+              );
+            }
           }
           console.log(`[timings] mode=${payload.mode} retrieve=${retrieveMs ?? '-'}ms ttft=${ttftMs ?? '-'}ms`);
           sendEv({
@@ -3586,7 +3627,7 @@ function bootstrap(): void {
           const r = await chatOnce(
             { baseUrl: settings.data.llm.baseUrl, model: settings.data.llm.model, apiKey },
             buildMemoUpdateMessages(p.memo ?? '', p.question ?? '', p.answer ?? ''),
-            { maxTokens: 700, temperature: 0.2 },
+            { maxTokens: 700, temperature: 0.2, thinking: toolNoThinking() },
           );
           const memo = clampMemo(r.text);
           // upgrade P3: refresh this session's claimed-fact vectors (off-path)
@@ -3612,6 +3653,8 @@ function bootstrap(): void {
         { baseUrl: settings.data.llm.baseUrl, model: settings.data.llm.model, apiKey },
         buildTranslateMessages(text),
         { onDelta: () => {} },
+        undefined,
+        { thinking: toolNoThinking() },
       );
       return r.text;
     });

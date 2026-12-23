@@ -26,8 +26,11 @@ describe('shared/promptLayers (v1.0.1 editable layer originals)', () => {
   });
 
   it('defaults the ladder to the current tightened directive lines (no code in spoken answers)', () => {
-    expect(DEFAULT_STYLE_DIRECTIVES).toHaveLength(4);
+    // 5 since 2026-12-23: every rung gained the "finish the sentence" line
+    // after the acceptance run cut answers mid-word at the token cap.
+    expect(DEFAULT_STYLE_DIRECTIVES).toHaveLength(5);
     expect(DEFAULT_STYLE_DIRECTIVES.join('\n')).toContain('不要输出代码块');
+    expect(DEFAULT_STYLE_DIRECTIVES.join('\n')).toContain('最后一句必须说完整');
   });
 
   it('is what the prompt composer assembles its default block from', () => {

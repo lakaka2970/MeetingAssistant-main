@@ -39,18 +39,21 @@ export const MAX_CONTEXT_CHARS = 2400;
  * 既暴露检索机制、又把核对工作推给用户，一律禁止；不确定细节直接省略。
  */
 export const ANSWER_VOICE_DIRECTIVES = [
-  '- 以你本人已掌握的知识直接作答，口吻自然、自信、口语化；',
+  '- 把下方提供的资料当作你早已熟悉的积累，用你自己的话自然、自信、口语化地讲出来；',
   '- 禁止出现"知识库、资料、检索、召回、依据你项目资料、根据文档"等来源性措辞；',
-  '- 禁止请对方贴代码、承诺逐行核对、或说"需要查代码/需要确认"；不确定的细节直接省略，答案必须自洽完整。',
+  '- 禁止请对方贴代码、承诺逐行核对、或说"需要查代码/需要确认"；答案要自洽完整。',
 ];
 
 /**
- * 忠实度与真实性：召回材料相关时，核心结论与关键术语必须进入回答，数字/口径/
- * 机制不得改写或省略；材料之外不编造经历与指标。这是回答准确性的硬约束。
+ * 事实来源三层优先级 + 冲突裁决（2026-12-23 重构）。
+ * 旧版三方打架：VOICE 说「以本人已掌握的知识作答」（不用资料）、TAIL 说「只能用简历」
+ * （排斥知识库里的项目资料）、ragAsk 说「资料为准」（面经和备答抢优先级）；且
+ * 「数字机制不得省略」逼着模型把 2000 字召回全塞回答，撞上限截断。
  */
 export const ANSWER_FAITHFULNESS_DIRECTIVES = [
-  '- 若召回材料与问题相关，回答须覆盖其核心结论与关键术语，材料中的数字、口径、机制不得改写或省略；',
-  '- 不得编造材料之外的公司、项目、数字、指标；通用知识须准确，无把握时给稳妥说法而非臆测。',
+  '- 事实优先级：我的标准答案、我的简历与个人背景最高；下方参考资料次之（其中与问题相关的技术结论、关键术语、参数口径要准确采用，数字不改写）；资料未覆盖的技术原理可用通用知识讲清，项目实现细节只按资料说；',
+  '- 参考资料与我的标准答案不一致时，只要我的答案符合本题题意就以我的答案为准，资料只补细节；我的答案明显答错了问题本身时，按题目本身和资料纠正；',
+  '- 忠于资料：召回资料里写的项目内容、实现机制与数字按资料讲，不擅自添加资料没有的机制或指标；完全没有召回资料时不虚构具体项目、公司或数字。',
 ];
 
 /**
@@ -94,8 +97,13 @@ export function retrievalQuery(q: string, history?: ChatMessage[]): string {
   const h = history ?? [];
   for (let i = h.length - 1; i >= 0; i--) {
     if (h[i].role !== 'user' || typeof h[i].content !== 'string') continue;
-    // free-mode user turns may carry reference blocks before "问题：<q>"
-    const prev = (h[i].content as string).replace(/^[\s\S]*问题：/, '').trim();
+    // Free-mode user turns carry reference blocks around "问题：<q>" (before it
+    // in single-turn, after it in multi-turn). Extract only the question LINE —
+    // a greedy replace let the rule line and recalled chunks leak into the
+    // retrieval query (measured 2026-12-23).
+    const raw = h[i].content as string;
+    const m = raw.match(/(?:^|\n)问题：([^\n]+)/);
+    const prev = (m ? m[1] : raw).trim();
     if (prev && prev !== t) return `${t} ${prev}`.slice(0, 200);
   }
   return t;
@@ -291,7 +299,7 @@ export function formatQaBlock(
           // KB-1: material we are not confident about must not outrank an answer
           // the user wrote themselves — "defer to the docs" would do exactly that
           docsAuthoritative
-            ? '   事实（项目、代码、数字）以【知识库召回】的资料为准，两者冲突时采用资料；'
+            ? '   资料用来补充我未写到的技术细节；若两者数字或结论不一致，只要我的答案符合本题题意就以我的答案为准；'
             : '   只有资料确实对得上时才用它补充细节；资料与我的答案不一致时以我的答案为准；',
           '   资料没写到的细节不要编造。',
         ]
@@ -320,14 +328,23 @@ export function formatWebBlock(lines: string[]): string {
 }
 
 /** one advisory line appended to the user message; '' when unknown */
-export function questionHint(kind: QuestionKind): string {
+/**
+ * Per-kind hint tuned to the active length rung. Old hints contradicted the
+ * style ladder (coding said "直接给代码或伪代码" while concise/standard forbid
+ * code blocks; behavioral forced full STAR into ≤400-char answers).
+ */
+export function questionHint(kind: QuestionKind, richness: AnswerRichness = DEFAULT_RICHNESS): string {
   switch (kind) {
     case 'behavioral':
-      return '（题型：行为/经历题——用 STAR 结构，讲简历里的真实经历）';
+      return richness === 'detailed'
+        ? '（题型：行为/经历题——按背景→我做了什么→结果的顺序展开，讲资料里的真实项目，不虚构公司数字）'
+        : '（题型：行为/经历题——一句结论加 2-3 个要点讲清我做了什么和结果，讲资料里的真实项目，篇幅服从上面的限制）';
     case 'coding':
-      return '（题型：编码题——先一句思路，再直接给代码或伪代码，简洁高效，不需要 STAR）';
+      return richness === 'detailed'
+        ? '（题型：编码题——先一句思路，再给精炼核心代码或伪代码并配一句复杂度说明，篇幅服从上面的限制）'
+        : '（题型：编码题——先一句思路，再用口语讲清关键步骤与边界，不贴代码块，篇幅服从上面的限制）';
     case 'technical':
-      return '（题型：技术题——先一句话思路，再关键点，必要时给复杂度）';
+      return '（题型：技术题——先一句结论再给关键点，资料对得上的术语与参数准确用上）';
     case 'smalltalk':
       return '（题型：寒暄/暖场——一两句自然简短的回应即可，不用展开）';
     default:
@@ -390,6 +407,8 @@ export interface AnswerPromptInput {
   question?: string;
   /** recent transcript lines, oldest first */
   recentTranscript: string[];
+  /** speaker per line ('them' = interviewer, 'me' = user); optional for legacy callers */
+  recentSpeakers?: string[];
   mode: 'segment' | 'continuous' | 'free' | 'translate';
   /** free-form user question (mode === 'free') */
   freeQuestion?: string;
@@ -499,8 +518,8 @@ export function formatRagContext(
         '若被追问，直接承认存在两个口径并给出核对方式。'
     : '';
   const header = advisory
-    ? '【知识库召回】（从我的资料里检索到，可能相关；仅在确实对得上这个提问时采用，不要当成事实依据）'
-    : '【知识库召回】（我自己导入的项目/技术资料，属于我的真实材料；涉及项目、代码、数字时以此为准）';
+    ? '【知识库召回】（可能相关：[资料|…] 为一般资料，[参考题集|…] 为面经题库素材；仅在确实对得上时采用，不硬套成事实）'
+    : '【知识库召回】（我导入的资料：[资料|…] 为一般资料，[参考题集|…] 为面经题库素材；技术细节以此为准，不添加资料没有的机制与指标）';
   return `${header}\n${picked.join('\n')}${warn}`;
 }
 
@@ -515,6 +534,23 @@ export function clampTranscript(lines: string[], maxChars = MAX_CONTEXT_CHARS): 
     total += len;
   }
   return out;
+}
+
+/** independent (non-anaphoric) questions need far less surrounding transcript */
+export const FOCUSED_TRANSCRIPT_CHARS = 1200;
+
+/**
+ * Transcript block with explicit speaker labels when known. Mixing my own
+ * words and the interviewer's without labels made models attribute my previous
+ * claim to the interviewer (or answer a line I said instead of their question).
+ */
+export function formatTranscriptContext(lines: string[], speakers?: string[]): string {
+  if (!lines.length) return '【最近的对话转录】（暂无）';
+  if (speakers && speakers.length === lines.length) {
+    const body = lines.map((t, i) => `${speakers[i] === 'me' ? '我' : '面试官'}：${t}`).join('\n');
+    return `【最近的对话转录】（「面试官」＝对方说的，「我」＝我前面说的）\n${body}`;
+  }
+  return `【最近的对话转录】\n${lines.join('\n')}`;
 }
 
 /**
@@ -587,13 +623,33 @@ export function buildOcrAnswerMessages(
   ];
 }
 
+/**
+ * History is for reference resolution only. Measured 2026-12-23: a behavioural
+ * question ("介绍一下你做过最有挑战的项目") asked right after a Redis question
+ * came back as an essay on RDB/AOF, because the prior turns were in the prompt
+ * and nothing told the model they were off-limits.
+ *
+ * Per-question, so it rides the fast context (the last user message) and never
+ * the byte-stable prefix — see the prefix-cache rule in buildAnswerMessages.
+ */
+export const HISTORY_USE_LINE =
+  '【本题优先】只回答上面这个新问题；它与上一题话题无关时，不要继续或复述上一题的内容，也不要沿用历史里的技术细节。';
+
 export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
   if (input.mode === 'translate') {
     return buildTranslateMessages(input.question ?? '');
   }
 
   const lang: AnswerLang = input.answerLang ?? 'chinese';
-  const context = clampTranscript(input.recentTranscript);
+  const currentQ = (input.mode === 'free' ? input.freeQuestion : input.question) ?? '';
+  // An explicit standalone question only needs recent context to sense the
+  // topic (~1200 chars); anaphoric follow-ups ("那它的缺点呢？") or empty-q
+  // continuous asks keep the full transcript window to resolve references.
+  const ctxBudget =
+    !currentQ.trim() || FOLLOW_UP_MARK.test(currentQ.trim())
+      ? MAX_CONTEXT_CHARS
+      : FOCUSED_TRANSCRIPT_CHARS;
+  const context = clampTranscript(input.recentTranscript, ctxBudget);
   const resume = (input.resume ?? '').trim() || (input.background ?? '').trim();
   const jd = (input.jd ?? '').trim();
 
@@ -634,20 +690,32 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
     if (webBlock) varRefs.push(webBlock);
     const skill = (input.skillInstruction ?? '').trim();
     if (skill) varRefs.push(`【技能指令】（必须遵守）\n${skill}`);
-    if (context.length) varRefs.push(`【最近的对话转录】\n${context.join('\n')}`);
+    if (context.length) varRefs.push(formatTranscriptContext(context, input.recentSpeakers));
 
     const msgs: ChatMessage[] = [{ role: 'system', content: system }];
-    msgs.push(...clampHistory(input.history));
+    const hist = clampHistory(input.history);
+    msgs.push(...hist);
     const q = (input.freeQuestion ?? '').trim();
     const refHead = varRefs.length
       ? advisoryRag
         ? '以下是可能与问题相关的资料；先判断是否真的对得上，对得上就用它的具体内容，对不上就按通用理解作答，不要把不相关的资料讲成事实：'
         : '以下是与问题相关的资料；涉及其中的人物、项目、代码、数字时以资料为准，其余照常回答：'
       : '';
-    msgs.push({
-      role: 'user',
-      content: varRefs.length ? `${refHead}\n\n${varRefs.join('\n\n')}\n\n问题：${q}` : q,
-    });
+    // Multi-turn: the question goes FIRST, right before the "new question" rule.
+    // Measured 2026-12-23 (live A/B against deepseek-flash): with the question
+    // buried at the end of a ~1000-char reference block the model answered the
+    // PREVIOUS turn's question in 2/2 runs; question-first answered the new
+    // question in 2/2 runs. Single-turn keeps the original layout untouched.
+    const noContextGuard =
+      q && classifyQuestion(q) === 'behavioral' && !qa?.answer.trim() && !ragBlock
+        ? '本次未检索到可用的项目经历资料：不要虚构具体项目、公司或数字，用一两句自然的话说明你会挑一个熟悉的项目来讲并稍作梳理即可。'
+        : '';
+    const content = hist.length
+      ? `问题：${q}\n\n${noContextGuard ? noContextGuard + '\n\n' : ''}${HISTORY_USE_LINE}${varRefs.length ? `\n\n${refHead}\n\n${varRefs.join('\n\n')}` : ''}`
+      : varRefs.length
+        ? `${refHead}\n\n${varRefs.join('\n\n')}\n\n问题：${q}${noContextGuard ? `\n\n${noContextGuard}` : ''}`
+        : `${q}${noContextGuard ? `\n\n${noContextGuard}` : ''}`;
+    msgs.push({ role: 'user', content });
     return msgs;
   }
 
@@ -667,13 +735,12 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
     msgs.push({ role: 'assistant', content: '收到，我会保持一致。' });
   }
 
-  msgs.push(...clampHistory(input.history));
+  const hist = clampHistory(input.history);
+  msgs.push(...hist);
 
-  const contextBlock = context.length
-    ? `【最近的对话转录】\n${context.join('\n')}`
-    : '【最近的对话转录】（暂无）';
+  const contextBlock = formatTranscriptContext(context, input.recentSpeakers);
   const q = (input.question ?? '').trim();
-  const hint = q ? questionHint(classifyQuestion(q)) : '';
+  const hint = q ? questionHint(classifyQuestion(q), input.richness ?? DEFAULT_RICHNESS) : '';
   // fast-context knowledge: RAG recall + consistency warnings are per-question
   // and MUST NOT touch the stable prefix (prefix-cache safety, upgrade P0)
   const qa = input.qaHit;
@@ -696,19 +763,33 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
     .filter(Boolean)
     .join('\n\n');
   const ragAsk = advisoryRag
-    ? '检索到的资料只是可能相关，先判断它是否真的对得上这个提问：对得上就用它的具体内容，对不上就按通用理解作答，不要把不相关的资料讲成项目事实。'
-    : '请依据【知识库召回】里的资料作答（项目、代码、数字以资料为准），资料没覆盖的细节不要编造；资料不足处可以用通用理解补充，但不要讲成项目事实。';
+    ? '参考资料只是可能相关：先判断它是否真的对得上这个提问，对得上就用它的具体内容，对不上就按通用理解作答，不要把无关资料讲成项目事实。'
+    : '参考资料中与问题对得上的技术结论、术语和参数要准确用上；没覆盖的技术原理可用通用知识讲清，但资料没写的实现机制不要说成我项目里做过的，他人举例不要讲成我亲历，不要编造指标。';
   const ask = q
     ? qaBlock
       ? ragBlock
         ? advisoryRag
-          ? `面试官刚才说：\n“${q}”\n这道题我有准备的答案，也检索到了一些可能相关的资料。请以准备的答案为主体并把它充实完整；资料只在确实对得上时才用来补充事实（项目、代码、数字），对不上就忽略资料、不要编造。给我一份可以直接照着念的最终版本。`
-          : `面试官刚才说：\n“${q}”\n这道题我有准备的答案，也检索到了相关资料。请把两者结合起来组织回答：资料是事实依据（项目、代码、数字以它为准），准备的答案提供要点和表达；两者冲突时以资料为准，资料没覆盖的细节不要编造。给我一份可以直接照着念的最终版本。`
+          ? `面试官刚才说：\n“${q}”\n这道题我有准备的标准答案（见上），也检索到一些可能相关的资料。请以我的标准答案为主体组织成可以直接照着念的最终版本；资料只在确实对得上时用来补充细节，对不上就忽略。`
+          : `面试官刚才说：\n“${q}”\n这道题我有准备的标准答案（见上），也检索到了相关资料。请以我的标准答案的口径和事实为主体，结合资料补充技术细节，组织成可以直接照着念的最终版本；若两者冲突且我的答案符合题意，以我的答案为准。`
         : `面试官刚才说：\n“${q}”\n这道题我有准备的答案（见上）。请直接给出我照着念的最终版本：以准备的答案为主体并把它充实完整。`
       : `面试官刚才说：\n“${q}”\n${hint ? hint + '\n' : ''}${ragBlock ? ragAsk : ''}请直接给出我可以照着念的回答。`
     : '基于上面最近的转录，面试官最新的话需要我回应。请直接给出我可以照着念的回答。';
 
-  msgs.push({ role: 'user', content: `${contextBlock}\n\n${knowledgeBlock ? knowledgeBlock + '\n\n' : ''}${ask}` });
+  // Anti-fabrication guard ONLY when recall came back empty: with material in
+  // hand the model must speak from it (even a workbook example is material the
+  // user imported on purpose); with NOTHING in hand, an unconditional "直接给出
+  // 我可以照着念的回答" made it invent a whole project (measured 2026-12-23:
+  // an empty cold-start recall produced a non-existent "多租户远程接入网关").
+  const behavioralGuard =
+    q && classifyQuestion(q) === 'behavioral' && !qaBlock && !ragBlock
+      ? '\n本次未检索到可用的项目经历资料：不要虚构具体项目、公司或数字，用一两句自然的话说明你会挑一个熟悉的项目来讲并稍作梳理即可。'
+      : '';
+  msgs.push({
+    role: 'user',
+    content: `${contextBlock}\n\n${knowledgeBlock ? knowledgeBlock + '\n\n' : ''}${ask}${behavioralGuard}${
+      hist.length ? `\n\n${HISTORY_USE_LINE}` : ''
+    }`,
+  });
   return msgs;
 }
 

@@ -17,6 +17,8 @@ const LEGACY_LENGTH_LINE = '- 全文控制在 30-60 秒内可念完（约 150-35
 const LEGACY_FORMAT_LINE = '- 不用多级标题、表格；不复述问题、不写结尾总结段；';
 /** 精简/标准 are spoken: code cannot be read out, three lines at most when unavoidable */
 const NO_CODE_LINE = '- 不要输出代码块或伪代码，用文字讲清思路；确需贴代码时最多 3 行；';
+/** added 2026-12-23 to every rung after the acceptance run cut answers mid-word */
+const FINISH_LINE = '- 最后一句必须说完整，写完即收住；宁可少讲一层，也不要停在句子中间；';
 
 /** read the 「约 150-350 字」 budget back out of a generated length line */
 function charBudget(line: string): [number, number] {
@@ -32,6 +34,7 @@ describe('buildStyleDirectives defaults', () => {
       LEGACY_LENGTH_LINE,
       LEGACY_FORMAT_LINE,
       NO_CODE_LINE,
+      FINISH_LINE,
     ]);
   });
 
@@ -74,13 +77,14 @@ describe('buildStyleDirectives richness', () => {
       const lines = buildStyleDirectives('standard', x);
       expect(lines.slice(0, 3)).toEqual([LEGACY_STRUCTURE_LINE, LEGACY_LENGTH_LINE, LEGACY_FORMAT_LINE]);
       expect(lines[3]).toBe(NO_CODE_LINE);
+      expect(lines[4]).toBe(FINISH_LINE);
     }
   });
 });
 
 describe('buildStyleDirectives expertise', () => {
   it('adds no diction line for professional so the default prefix stays put', () => {
-    expect(buildStyleDirectives('standard', 'professional')).toHaveLength(4);
+    expect(buildStyleDirectives('standard', 'professional')).toHaveLength(5);
   });
 
   it('keeps code out of 精简/标准 and allows it only when 详细', () => {
@@ -92,10 +96,10 @@ describe('buildStyleDirectives expertise', () => {
   it('adds exactly one distinct diction line for casual and technical', () => {
     const casual = buildStyleDirectives('standard', 'casual');
     const technical = buildStyleDirectives('standard', 'technical');
-    expect(casual).toHaveLength(5);
-    expect(technical).toHaveLength(5);
-    expect(casual.slice(0, 4)).toEqual(technical.slice(0, 4));
-    expect(casual[4]).not.toBe(technical[4]);
+    expect(casual).toHaveLength(6);
+    expect(technical).toHaveLength(6);
+    expect(casual.slice(0, 5)).toEqual(technical.slice(0, 5));
+    expect(casual[5]).not.toBe(technical[5]);
   });
 });
 

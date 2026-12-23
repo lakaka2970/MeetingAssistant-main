@@ -27,6 +27,15 @@ export const MAX_RAG_CONTEXT_CHARS = 2000;
 export const MAX_RAG_CONTEXT_WEAK_CHARS = 600;
 
 export type RagTier = 'strong' | 'weak' | 'none';
+
+/**
+ * File names that are interview question banks rather than personal project
+ * docs. Prompt labels these as 参考题集 so the model does not read out an
+ * example project from a workbook ("我介绍的天天气系统") as its own experience.
+ */
+export function isQuestionBankRef(ref?: string): boolean {
+  return /面经|题库|八股/.test(ref ?? '');
+}
 export type RagWording = 'authoritative' | 'advisory' | 'none';
 
 export interface RagTierOptions {
