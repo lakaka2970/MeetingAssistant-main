@@ -42,6 +42,7 @@
     "latency:provider": "bash tools/latency-provider.sh",
     "latency:spec": "bash tools/latency-spec-live.sh",
     "latency:asr": "bash tools/latency-asr-local.sh",
+    "latency:asr:win": "node tools/latency-asr-win.mjs",
     "smoke:updater": "node tools/updater-packaged-smoke.mjs"
   },
   "dependencies": {
