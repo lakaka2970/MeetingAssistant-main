@@ -150,5 +150,46 @@ if (Test-Path (Join-Path $repoRoot 'resources\native\meeting-assistant-audio.nod
 
 Write-Host ''
 Write-Host '启动 MeetingAssistant...'
-Start-Process -FilePath $electronExe -ArgumentList '.' -WorkingDirectory $repoRoot
+
+# Detached on purpose. A child started from this console (Start-Process
+# included) stays attached to it: the black window never closes, and closing it
+# kills the app. wscript.exe has no console, so what it starts cannot inherit
+# one and cannot be taken down by closing this window.
+$launcher = Join-Path $repoRoot 'tools\launch-detached.vbs'
+$started = $false
+
+function Test-AppRunning {
+  $p = Get-Process -Name 'electron' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and $_.Path -eq $electronExe }
+  return [bool]$p
+}
+
+if (Test-Path $launcher) {
+  & wscript.exe //nologo $launcher $electronExe $repoRoot
+  for ($i = 0; $i -lt 25; $i++) {
+    Start-Sleep -Milliseconds 200
+    if (Test-AppRunning) { $started = $true; break }
+  }
+}
+
+if (-not $started) {
+  # WSH disabled or the script is missing: fall back to the old way. The window
+  # will stay open in that case, which is still better than not starting.
+  Write-Host '      分离启动未生效（WSH 被禁用或脚本缺失），改用普通启动...'
+  Start-Process -FilePath $electronExe -ArgumentList '.' -WorkingDirectory $repoRoot
+  for ($i = 0; $i -lt 25; $i++) {
+    Start-Sleep -Milliseconds 200
+    if (Test-AppRunning) { $started = $true; break }
+  }
+}
+
+if (-not $started) {
+  Write-Host ''
+  Write-Host '      应用进程没有出现，启动失败。'
+  Write-Host '      可在项目根目录手动运行以查看报错：'
+  Write-Host '        node_modules\electron\dist\electron.exe .'
+  Pause-Exit 1
+}
+
+Write-Host '      已启动，本窗口即将关闭。'
 exit 0
