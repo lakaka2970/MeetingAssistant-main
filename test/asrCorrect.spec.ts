@@ -10,7 +10,7 @@
  * features share one source of truth.
  */
 import { describe, expect, it } from 'vitest';
-import { correctTranscript } from '../shared/asrCorrect';
+import { correctTranscript, looksTechnical } from '../shared/asrCorrect';
 import { runLocalCorrection } from '../electron/asr/correctionRunner';
 
 describe('correctTranscript — the cases it should fix', () => {
@@ -132,5 +132,30 @@ describe('runLocalCorrection — the three modes', () => {
   it('produces nothing at all when the glossary is empty', () => {
     const r = runLocalCorrection('非极大值移植', 'on', []);
     expect(r).toEqual({ text: '非极大值移植', logs: [] });
+  });
+});
+
+
+describe('looksTechnical — the budget gate for the async LLM correction', () => {
+  it('is true for a sentence containing a Latin technical token', () => {
+    expect(looksTechnical('我们用 Redis 做缓存')).toBe(true);
+    expect(looksTechnical('需要调整 corePoolSize')).toBe(true);
+  });
+
+  it('is true when a glossary term appears verbatim', () => {
+    expect(looksTechnical('用线程池异步执行任务', ['线程池'])).toBe(true);
+  });
+
+  it('is true when a P1-2 pinyin candidate matches a glossary term', () => {
+    expect(looksTechnical('这里用了非极大值移植', ['非极大值抑制'])).toBe(true);
+  });
+
+  it('is false for ordinary chit-chat with no term signal', () => {
+    expect(looksTechnical('今天天气怎么样', ['非极大值抑制'])).toBe(false);
+    expect(looksTechnical('好的，那我们开始吧')).toBe(false);
+  });
+
+  it('is false for empty text', () => {
+    expect(looksTechnical('', ['Redis'])).toBe(false);
   });
 });

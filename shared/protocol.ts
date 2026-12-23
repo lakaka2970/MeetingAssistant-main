@@ -287,6 +287,13 @@ export interface SettingsFile {
      */
     speculativeAsk?: boolean;
     /**
+     * P2: after a line arrives, asynchronously ask the LLM to fix technical
+     * term errors and rewrite the on-screen bubble (a `segment-revised` event).
+     * Off by default: it costs one extra call per candidate line and visibly
+     * rewrites the transcript; the budget is limited to term-like lines.
+     */
+    asyncCorrection?: boolean;
+    /**
      * One-shot migration marker for the `speculativeAsk` default change. Absent
      * = the file predates v1.0.4, so its stored value was the old default and
      * may be replaced once; present = the stored value is the user's own choice
@@ -604,6 +611,8 @@ export interface PublicSettings {
     answerRichness: AnswerRichness;
     answerExpertise: AnswerExpertise;
     speculativeAsk: boolean;
+    /** P2: async LLM transcript correction enabled */
+    asyncCorrection: boolean;
     /** already sanitized by the settings guard — what actually got stored */
     personas: AnswerPersona[];
     activePersonaId: string;
@@ -782,6 +791,8 @@ export interface SettingsPatch {
     /** any value the user sets here is their explicit answer, so the one-shot
      * migration marker is stamped with it (see SpeculativeAskMigrated below) */
     speculativeAsk?: boolean;
+    /** P2: async LLM transcript correction */
+    asyncCorrection?: boolean;
     /** whole-list replace; the guard trims to the caps in shared/personas.ts */
     personas?: AnswerPersona[];
     activePersonaId?: string;
@@ -973,12 +984,24 @@ export interface AsrPartialEvent {
   text: string;
 }
 
+/** P2: a finished segment was revised asynchronously by the LLM corrector */
+export interface AsrSegmentRevisedEvent {
+  kind: 'segment-revised';
+  /** the worker's segment id (the `id` of the AsrSegmentEvent it revises) */
+  id: number;
+  /** the text that was on screen before the revision */
+  before: string;
+  /** the corrected text to put in its place */
+  after: string;
+}
+
 export type AsrEvent =
   | AsrSegmentEvent
   | AsrPartialEvent
   | AsrReadyEvent
   | AsrStatusEvent
-  | AsrErrorEvent;
+  | AsrErrorEvent
+  | AsrSegmentRevisedEvent;
 
 // ---------- Sessions (multi-conversation, persisted) ----------
 
@@ -1679,6 +1702,9 @@ export const IPC = {
   /** send: ({text, sessionId}) — fire-and-forget: prefetch retrieval for a
    * live ASR partial so the final question hits the cache (pipeline-latency ②) */
   llmSpeculate: 'llm:speculate',
+  /** invoke: ({text, recent?}) => string — P2 async transcript correction; returns
+   * the corrected text (or the input unchanged when the model fails/is disabled) */
+  llmCorrect: 'llm:correct',
   // ---- upgrade P1.5: optional native audio capture (Windows WASAPI loopback) ----
   /** send: (deviceId?) — main starts the native loopback capture and feeds
    * the ASR host directly; failures push nativeCaptureError (renderer then

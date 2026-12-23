@@ -220,7 +220,7 @@ settings.json：迁移一次并写回标记、重启后尊重显式关闭、已�
 | 项 | 结果 |
 | --- | --- |
 | `npm run typecheck` | 通过（两个 tsconfig） |
-| `npm test` | **105 文件 / 1418 用例全绿**（基线 1299） |
+| `npm test` | **107 文件 / 1434 用例全绿**（基线 1299） |
 | `npm run build` | 通过 |
 | `npm run latency:local` | `LATENCY_OK`（首字 p50 1 ms，p95 ≤ 50 ms 预算） |
 | `MC_PYTHON=python npm run test:python` | 11 项 OK |
@@ -285,3 +285,29 @@ MC_RT_URL=… MC_RT_KEY=… node tools/latency-asr-win.mjs --passes 5 --stream-m
 - **未做验收**：真实录音 dry-run 观察（误改率必须 0 才允许把默认从 `off` 提到 `on`）。`dry-run` 日志
   格式已固定为 `[asr-correct] (dry-run) "非极大值移植"→"非极大值抑制"`，可直接统计误改率。
 - 已知限制：纯拉丁词表项（Redis / Kafka）无法用拼音比较，本项不处理——它们由 P1-1 的 ASR 热词负责。
+
+
+---
+
+## 12. M5 · P2 异步 LLM 纠错（默认关闭）
+
+- `shared/transcript.ts`：`TranscriptSegment.rawText?`；`SegmentOrigin`；
+  `recordSegmentOrigin`（追加后记录 worker segment → bubble，合并与新建都取最后一个气泡）；
+  `applySegmentRevision`（在映射气泡里做首次出现替换 `before`→`after`，保留 `rawText`，找不到返回
+  null → 调用方静默跳过）；`revertSegmentRevision`（一键还原）。
+  测试 `test/transcriptRevision.spec.ts` 覆盖合并场景（两段合并后对第二段做 revised）、未知 id /
+  找不到 before / 不改别的气泡 / 多次修订保留最早原文 / 还原。
+- `shared/asrCorrect.ts`：`looksTechnical(text, glossary)` —— 只对看起来像术语/专名的行发起 LLM 调用
+  （Latin token、词表项原样出现、或 P1-2 的拼音同音候选），复用 P1-2 的候选检测，控制额外计费。
+- `electron/llm/prompts.ts`：`buildCorrectMessages(text, recent)` 独立的小提示词（只输出纠正后的一
+  行，不扩写不解释，附带最近 6 句上下文）。
+- `electron/main.ts`：`llmCorrectLine`（`chatOnce` + `temperature: 0` + 小 `maxTokens` 按行长 64–400
+  + 4 s 超时；失败/超时静默 null；输出异常长（> max(200, 4×行长)）视为解释而非纠错直接丢弃）；IPC
+  `IPC.llmCorrect` 暴露同一函数。`asr.onEvent` 的 `segment` 分支在 `publishAsr` 前 `void` 异步触发，
+  **不 await**；`recentSegmentLines` 保留最近 6 句作上下文。
+- `src/App.tsx`：按会话维护 `segOriginsRef`（`sessionId → Map<workerSegId, SegmentOrigin>`，避免跨会话
+  bubble id 冲突）；处理 `segment-revised`；`revertSegment`；`TranscriptPanel` / `TranscriptRail` 显示
+  「已纠错 + 还原」。设置 `llm.asyncCorrection` 默认 `off`，UI 在 设置 → 通用。
+- **验收**：`npm run latency:local` 仍 `LATENCY_OK`（纠错走主进程异步，不在答案链路上）；
+  合并替换 / 找不到 before 静默跳过均有单测。
+- **未做**：真实会议的误改观察与额外计费统计（默认关闭的原因）。

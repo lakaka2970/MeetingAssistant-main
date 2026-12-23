@@ -247,3 +247,24 @@ export function correctTranscript(
 
   return { text: out, changes };
 }
+
+/**
+ * P2: is this line worth an async LLM correction call?
+ *
+ * Every such call is a billed request, so only lines with a term signal go out:
+ * a Latin technical token, a glossary term appearing verbatim, or a P1-2
+ * pinyin candidate (same phrase-matching rule as `correctTranscript`). Ordinary
+ * chit-chat gets no call.
+ */
+export function looksTechnical(text: string, glossary: string[] = []): boolean {
+  if (!text) return false;
+  if (/[A-Za-z][A-Za-z0-9_]{1,}/.test(text)) return true;
+  if (!glossary?.length) return false;
+  const low = text.toLowerCase();
+  for (const raw of glossary) {
+    const term = raw.trim();
+    if (term.length < 2) continue;
+    if (low.includes(term.toLowerCase())) return true;
+  }
+  return correctTranscript(text, glossary).changes.length > 0;
+}

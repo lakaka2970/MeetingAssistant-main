@@ -79,6 +79,7 @@ import { buildPersonaBlock, defaultPersona, parsePersona } from '../shared/perso
 import { GATE_TIMEOUT_MS, gateMessages, heuristic, parseVerdict, GateMemory } from '../shared/questionGate';
 import { decideShotWeb, shouldRaiseLocalExamWindow } from '../shared/shotWeb';
 import type { SpecAskStats } from '../shared/specAskStats';
+import { looksTechnical } from '../shared/asrCorrect';
 import type {
   CompanionState,
   ExamAskPayload,
@@ -108,6 +109,7 @@ import {
   buildOcrAnswerMessages,
   buildPrewarmMessages,
   buildStablePrefix,
+  buildCorrectMessages,
   buildTranslateMessages,
   buildVisionMessages,
   clampMemo,
@@ -331,6 +333,10 @@ function bootstrap(): void {
   let quitting = false;
   /** an ASR-affecting settings patch arrived while the wizard owned the flow */
   let pendingAsrRestart = false;
+  /** P2: glossary terms for the async-correction budget gate (set by buildGlossary) */
+  let correctionGlossaryTerms: string[] = [];
+  /** P2: last few segment texts, given to the async corrector as context */
+  const recentSegmentLines: string[] = [];
   /**
    * Whole-screen capture → read the question → 题库 → AI → 网络. Bound to
    * 截屏问答热键 (ui.hotkeyShot) and to the connect window's button.
@@ -546,6 +552,7 @@ function bootstrap(): void {
       vectorTexts: rag.recordsForGlossary(400),
       manual: g?.manual ?? [],
     });
+    correctionGlossaryTerms = out.terms;
     console.log(
       `[asr] glossary: ${out.terms.length} terms (context ${out.contextText.length} chars, hotwords ${out.hotwords.length})`,
     );
@@ -2947,6 +2954,49 @@ function bootstrap(): void {
     // Free heuristics decide the obvious cases; only a genuinely ambiguous line
     // costs one tiny classification call, and a slow provider can never block an
     // answer: the fallback is to answer, which is the pre-existing behaviour.
+    /**
+     * P2: the async transcript corrector. One small, temperature-0, silent-fail
+     * chatOnce: it never throws to the caller and never blocks anything — the
+     * answer path and the segment publication both run without waiting for it.
+     */
+    const LLM_CORRECT_TIMEOUT_MS = 4000;
+    const llmCorrectLine = async (text: string, recent: string[] = []): Promise<string | null> => {
+      const line = text.trim();
+      if (!line) return null;
+      const apiKey = settings.getLlmApiKey();
+      if (!apiKey && settings.data.llm.providerId !== 'ollama') return null;
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), LLM_CORRECT_TIMEOUT_MS);
+      try {
+        const r = await chatOnce(
+          {
+            baseUrl: settings.data.llm.baseUrl,
+            model: settings.data.llm.model,
+            apiKey: apiKey ?? '',
+          },
+          buildCorrectMessages(line, recent),
+          {
+            maxTokens: Math.min(400, Math.max(64, line.length * 2)),
+            temperature: 0,
+            signal: ac.signal,
+          },
+        );
+        const out = r.text.trim();
+        // an explanation or an expansion pasted back is not a correction
+        if (!out || out.length > Math.max(200, line.length * 4)) return null;
+        return out;
+      } catch (e) {
+        if (VERBOSE_LOGS) console.warn(`[asr-correct] llm failed: ${(e as Error).message}`);
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    ipcMain.handle(IPC.llmCorrect, async (_e, p: { text?: string; recent?: string[] }) => {
+      const text = String(p?.text ?? '');
+      return (await llmCorrectLine(text, Array.isArray(p?.recent) ? p!.recent! : [])) ?? text;
+    });
+
     ipcMain.handle(IPC.llmGate, async (_e, p: { requestId: string; line: string; recent?: string[] }) => {
       const line = String(p?.line ?? '').trim();
       const t0 = Date.now();
@@ -3633,6 +3683,17 @@ function bootstrap(): void {
           `[asr] #${ev.id} (${ev.lang ?? '?'}, ${ev.audioMs}ms audio, e2e ${e2e}ms)` +
             (VERBOSE_LOGS ? ` ${ev.text}` : ''),
         );
+        // P2: fire-and-forget — the answer path and publishAsr below never wait
+        recentSegmentLines.push(ev.text);
+        if (recentSegmentLines.length > 6) recentSegmentLines.shift();
+        if (settings.data.llm.asyncCorrection === true && looksTechnical(ev.text, correctionGlossaryTerms)) {
+          const recent = recentSegmentLines.slice(0, -1);
+          void llmCorrectLine(ev.text, recent).then((after) => {
+            if (after && after !== ev.text) {
+              publishAsr({ kind: 'segment-revised', id: ev.id, before: ev.text, after });
+            }
+          });
+        }
       } else if (ev.kind === 'ready') {
         console.log(`[asr] ready ep=${ev.ep} load=${ev.loadMs}ms warm=${ev.warmMs}ms gpuSuspect=${ev.gpuSuspect}`);
         if (process.env.MC_E2E_QUIT_ON_ASR_READY === '1') {

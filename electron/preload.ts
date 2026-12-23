@@ -122,6 +122,9 @@ export interface McApi {
   /** P0-1: push the speculative-ask counters so the support report can show
    * fired / retract-rate. Aggregate counts only — no question text. */
   reportSpecAskStats(stats: SpecAskStats): void;
+  /** P2: one async LLM correction call; returns the corrected line, or the
+   * input unchanged when the model fails or no key is configured */
+  llmCorrect(req: { text: string; recent?: string[] }): Promise<string>;
   /** reveal the app data folder (settings, sessions, knowledge) */
   openLogsFolder(): Promise<boolean>;
   // ---- upgrade P0: RAG knowledge layers + L2 notes ----
@@ -276,6 +279,7 @@ const api: McApi = {
   providerTest: (req) => ipcRenderer.invoke(IPC.providerTest, req),
   getDiagnostics: () => ipcRenderer.invoke(IPC.diagnosticsGet),
   reportSpecAskStats: (s) => ipcRenderer.send(IPC.specAskStats, s),
+  llmCorrect: (req) => ipcRenderer.invoke(IPC.llmCorrect, req),
   openLogsFolder: () => ipcRenderer.invoke(IPC.logsOpenFolder),
   ragStatus: () => ipcRenderer.invoke(IPC.ragStatus),
   ragSearch: (p) => ipcRenderer.invoke(IPC.ragSearch, p),

@@ -23,6 +23,7 @@ export function TranscriptPanel({
   answersHint,
   onAsk,
   onTranslate,
+  onRevert,
   onClear,
 }: {
   segments: TranscriptSegment[];
@@ -32,6 +33,8 @@ export function TranscriptPanel({
   answersHint: string;
   onAsk: (text: string) => void;
   onTranslate: (seg: TranscriptSegment) => void;
+  /** P2: restore a bubble the async LLM corrector rewrote */
+  onRevert?: (segId: number) => void;
   onClear: () => void;
 }) {
   const t = useT();
@@ -98,6 +101,23 @@ export function TranscriptPanel({
               >
                 <div className="bubble-role">{me ? t.transcript.me : t.transcript.them}</div>
                 <div className="bubble-text">{s.text}</div>
+                {s.rawText !== undefined && s.rawText !== s.text && (
+                  <div className="bubble-meta">
+                    {t.transcript.revised}{' '}
+                    {onRevert && (
+                      <button
+                        className="bubble-ask"
+                        title={t.transcript.revertTitle}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRevert(s.id);
+                        }}
+                      >
+                        {t.transcript.revertBtn}
+                      </button>
+                    )}
+                  </div>
+                )}
                 {(s.translation || s.translating) && (
                   <div className="bubble-trans">{s.translating ? t.transcript.translating : s.translation}</div>
                 )}

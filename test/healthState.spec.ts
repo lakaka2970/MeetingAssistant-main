@@ -38,6 +38,7 @@ function settings(over: Partial<PublicSettings> = {}): PublicSettings {
       answerRichness: 'standard',
       answerExpertise: 'professional',
       speculativeAsk: false,
+      asyncCorrection: false,
       personas: [],
       activePersonaId: '',
     },

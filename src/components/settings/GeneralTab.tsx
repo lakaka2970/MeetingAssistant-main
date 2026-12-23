@@ -165,6 +165,19 @@ export function GeneralTab({
         <span className="settings-inline-hint">{t.settings.speculativeAskHint}</span>
       </div>
 
+      {/* P2: async LLM correction of transcript bubbles; off by default */}
+      <div className="settings-row">
+        <label>
+          <input
+            type="checkbox"
+            checked={d.asyncCorrection}
+            onChange={(e) => d.setAsyncCorrection(e.target.checked)}
+          />{' '}
+          {t.settings.asyncCorrection}
+        </label>
+        <span className="settings-inline-hint">{t.settings.asyncCorrectionHint}</span>
+      </div>
+
       <div className="settings-row">
         <label>{t.settings.autoLaunch}</label>
         <select

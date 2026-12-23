@@ -165,6 +165,9 @@ const zh = {
     translating: '翻译中…',
     translateBtn: '译',
     translateTitle: '翻译成中文（原文/译文对照，不进对话上下文）',
+    revised: '已纠错',
+    revertBtn: '还原',
+    revertTitle: '恢复纠错前的原文',
     answerBtn: '⚡答',
     answerTitle: '让 AI 帮我回答这句',
     langZh: '中',
@@ -842,6 +845,9 @@ const zh = {
     examPreferOcr: '优先本地 OCR 读题',
     examPreferOcrHint: '先离线识别文字再提问；识别失败自动回退视觉模型。',
     examWebFallback: '题库与本地模型都没把握时联网兜底',
+    asyncCorrection: '异步 LLM 纠错',
+    asyncCorrectionHint:
+      '每句术语相关的转录出来后，后台再让模型纠一次术语错字并改写屏幕上的气泡（不增加首字延迟，改过的气泡可一键还原）。默认关闭：每句会多一次计费调用。',
     speculativeAsk: '提前作答',
     speculativeAskHint:
       '对方一问完就发请求，如果后面接着又说了一句，就撤销并合并成一个问题重问，可省约 1.1 秒首字等待。猜错时可能多一次计费调用（最多连续撤销 2 次，已经显示出来的答案不会被撤回）。默认开启，可随时关闭。',
@@ -1016,6 +1022,9 @@ const en: Dict = {
     translating: 'Translating…',
     translateBtn: '中',
     translateTitle: 'Translate to Chinese (inline original/translation, kept out of the answer context)',
+    revised: 'corrected',
+    revertBtn: 'Revert',
+    revertTitle: 'Restore the original text',
     answerBtn: '⚡Ans',
     answerTitle: 'Have the AI answer this line for me',
     langZh: 'ZH',
@@ -1700,6 +1709,9 @@ const en: Dict = {
     examPreferOcr: 'Prefer local OCR',
     examPreferOcrHint: 'Read the text offline before asking; falls back to the vision model on failure.',
     examWebFallback: 'Web-search fallback when neither the bank nor the model is sure',
+    asyncCorrection: 'Async LLM correction',
+    asyncCorrectionHint:
+      'After a term-like line is transcribed, the model corrects term errors in the background and rewrites the bubble (no added latency to the answer; revised bubbles can be reverted). Off by default: one extra billed call per candidate line.',
     speculativeAsk: 'Answer early',
     speculativeAskHint:
       'Sends the request the moment a question closes and retracts + re-asks it if the other side keeps talking — about 1.1 s less waiting before the first token. A wrong guess may cost one extra billed call (at most 2 retractions in a row; an answer already on screen is never withdrawn). On by default; turn it off any time.',

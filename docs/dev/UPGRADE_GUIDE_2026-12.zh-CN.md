@@ -1,7 +1,7 @@
 # MeetingAssistant 升级开发指导（2026-12）
 
-> 状态：**M0 / M1 / M2 已实施；M3（P1-2）已实现但默认关闭；M4（P0-2）已实现开关但未改默认**（2026-12-23）。完成项：`tools/latency-asr-win.mjs`（M0）、KB-1 分档注入 + P0-1 迁移（M1）、P1-1 术语表（M2）、P1-2 本地拼音纠错（M3，默认 `off`）、P0-2 长连接开关（M4 的代码部分，默认仍是 `per-utterance`）。
-> 待实施/待测：P0-2 的 A/B（需真实 Key 与 5 连播实测）、P1-2 的真实录音 dry-run 观察（误改率 0 才开 `on`）、P2 异步纠错（M5）、LOCAL 本机优化（仓库外）。
+> 状态：**M0 / M1 / M2 / M5 已实施；M3（P1-2）与 M4（P0-2）已实现但默认不改**（2026-12-23）。完成项：`tools/latency-asr-win.mjs`（M0）、KB-1 分档注入 + P0-1 迁移（M1）、P1-1 术语表（M2）、P1-2 本地拼音纠错（M3，默认 `off`）、P0-2 长连接开关（M4，默认仍是 `per-utterance`）、P2 异步 LLM 纠错（M5，默认 `off`）。
+> 待实施/待测：P0-2 的 A/B（需真实 Key 与 5 连播实测）、P1-2 的真实录音 dry-run 观察（误改率 0 才开 `on`）、P2 的真实误改观察（先开开关观察，再决定默认）、LOCAL 本机优化（仓库外）。
 > 实施时与本文的偏差记录在文末「实施记录」一节。
 > 基线：`feat/v1.0.4-in-app-update` @ `8084b86`，工作区干净
 > 撰写：2026-12-23
@@ -726,6 +726,25 @@ local-tuning/
 - **未做验收**：真实录音上 `dry-run` 观察误改率（必须为 0 才允许把默认提到 `on`）。因此默认保持 `off`。
   另：纯拉丁词表项（如 Redis）无法用拼音比较，本项不处理（由 P1-1 热词覆盖）。
 
+### P2 — 异步 LLM 纠错（默认关闭）
+
+- 协议：`AsrEvent` 新增 `{ kind: 'segment-revised'; id; before; after }`；`shared/transcript.ts` 的
+  `TranscriptSegment` 新增 `rawText?`，并新增纯函数 `recordSegmentOrigin` / `applySegmentRevision` /
+  `revertSegmentRevision`。
+- 主进程：`llmCorrectLine(text, recent)` —— `chatOnce` + `temperature: 0` + 小 `maxTokens`（按行长
+  限 64–400）+ 4 s 超时；失败/超时静默返回 null；并暴露 IPC `llmCorrect`（入参 text+recent，出参：
+  纠正后文本或原文）。`segment` 到达主进程后**立即 `void` 异步发起、不 await**；答案请求不等它。
+  预算：`looksTechnical(text, glossary)` 复用 P1-2 的候选检测（Latin token / 词表项 / 拼音同音候选），
+  只对术语相关的行发起，避免每句一次调用。
+- 渲染层：`App.tsx` 按会话维护 `workerSegId → { bubbleId, contributedText }`（`appendSegment` 时记录，
+  含合并情形）；收到 `segment-revised` 时在对应气泡里做首次出现替换（`before` → `after`），找不到就
+  静默跳过；`rawText` 保留原文，气泡显示「已纠错」和一键「还原」。
+- 设置项 `llm.asyncCorrection`（默认 `false`）；UI 在 设置 → 通用 →「异步 LLM 纠错」。
+- 顺序：debounce 路径的 `askLlm('continuous')` 在实际发请求时从 `sessionsRef` 读最新文本，因此纠错若
+  在答案请求发出前返回，答案用纠错版；投机路径立即发出后不重发（方案 §8.2-7）。
+- **未验收**：真实会议观察与额外计费统计；故默认关闭。
+
 ### 没做的（明确留在此处）
-- P2 异步纠错：依赖 P1-2 的候选检测，尚未实现（M5）。
 - LOCAL 本机优化：按方案留在 `D:\Work\MeetingAssistant-local-tuning\`（仓库外），本轮未动。
+- 真实设备上的验收项：P0-2 5 连播 A/B、P1-2 真实录音误改率、P2 真实误改观察、KB-1 阈值 `kb:eval`
+  校准、云端 ASR 基线 —— 都需要真实 Key / 真会议 / 本机不存在的环境，方案里仍标为「待测」。

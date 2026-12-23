@@ -24,6 +24,7 @@ export function TranscriptRail({
   answersHint,
   onAsk,
   onTranslate,
+  onRevert,
   onClear,
   railSplit,
   onCommitRailSplit,
@@ -34,6 +35,8 @@ export function TranscriptRail({
   answersHint: string;
   onAsk: (text: string) => void;
   onTranslate: (seg: TranscriptSegment) => void;
+  /** P2: restore a bubble the async LLM corrector rewrote */
+  onRevert?: (segId: number) => void;
   onClear: () => void;
   railSplit: number;
   onCommitRailSplit: (ratio: number) => void;
@@ -105,6 +108,7 @@ export function TranscriptRail({
           answersHint={answersHint}
           onAsk={onAsk}
           onTranslate={onTranslate}
+          onRevert={onRevert}
           onClear={onClear}
         />
       </div>
@@ -132,6 +136,20 @@ export function TranscriptRail({
               <div key={s.id} className={`rail-bubble ${me ? 'rail-me' : 'rail-them'}`}>
                 <div className="rail-bubble-role">{me ? t.transcript.me : t.transcript.them}</div>
                 <div className="rail-bubble-text">{s.text}</div>
+                {s.rawText !== undefined && s.rawText !== s.text && (
+                  <div className="rail-bubble-trans">
+                    {t.transcript.revised}
+                    {onRevert && (
+                      <button
+                        className="rail-btn"
+                        title={t.transcript.revertTitle}
+                        onClick={() => onRevert(s.id)}
+                      >
+                        {t.transcript.revertBtn}
+                      </button>
+                    )}
+                  </div>
+                )}
                 {(s.translation || s.translating) && (
                   <div className="rail-bubble-trans">
                     {s.translating ? t.transcript.translating : s.translation}

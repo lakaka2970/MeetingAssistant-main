@@ -12,9 +12,13 @@ import type {
 } from '../shared/protocol';
 import {
   appendSegment,
+  applySegmentRevision,
   nextSegmentId,
   percentile,
+  recordSegmentOrigin,
   reindexSegments,
+  revertSegmentRevision,
+  type SegmentOrigin,
   type TranscriptSegment,
 } from '../shared/transcript';
 import { PANEL_ALPHA_DEFAULT, RAIL_SPLIT_DEFAULT } from '../shared/protocol';
@@ -131,6 +135,12 @@ export function App() {
   const e2eSamples = useRef<number[]>([]);
   /** pipeline-latency ④: requestId → the speechEndTs of the question line */
   const speechEndRef = useRef(new Map<string, number>());
+  /**
+   * P2: sessionId → (worker segment id → bubble it landed in). The map is per
+   * session because bubble ids are per session; a revision carries only the
+   * worker id, so the current session picks the right translation.
+   */
+  const segOriginsRef = useRef(new Map<string, Map<number, SegmentOrigin>>());
   const ftSamples = useRef<number[]>([]);
   const sessionsRef = useRef<StoredSession[]>([]);
   const currentIdRef = useRef<string>('');
@@ -422,29 +432,56 @@ export function App() {
         }));
         const sid = currentIdRef.current;
         setSessions((list) =>
-          list.map((s) =>
-            s.id === sid
-              ? {
-                  ...s,
-                  segments: appendSegment(s.segments ?? [], {
-                    // NOT ev.id: the worker counter resets per engine rebuild,
-                    // duplicating ids inside a persisted session
-                    id: nextSegmentId(s.segments ?? []),
-                    text: ev.text,
-                    lang: ev.lang,
-                    speaker: ev.speaker,
-                    // speculative answering needs the VAD's own verdict on
-                    // whether this line can still grow
-                    reason: ev.reason,
-                    startTs: ev.timings.speechStartTs,
-                    endTs: ev.timings.speechEndTs,
-                    e2eMs,
-                    inferMs,
-                  }),
-                }
-              : s,
-          ),
+          list.map((s) => {
+            if (s.id !== sid) return s;
+            const segs = appendSegment(s.segments ?? [], {
+              // NOT ev.id: the worker counter resets per engine rebuild,
+              // duplicating ids inside a persisted session
+              id: nextSegmentId(s.segments ?? []),
+              text: ev.text,
+              lang: ev.lang,
+              speaker: ev.speaker,
+              // speculative answering needs the VAD's own verdict on
+              // whether this line can still grow
+              reason: ev.reason,
+              startTs: ev.timings.speechStartTs,
+              endTs: ev.timings.speechEndTs,
+              e2eMs,
+              inferMs,
+            });
+            // P2: remember where this worker segment landed (the last bubble is
+            // right whether it was merged into the previous one or appended)
+            if (sid) {
+              let origins = segOriginsRef.current.get(sid);
+              if (!origins) {
+                origins = new Map();
+                segOriginsRef.current.set(sid, origins);
+              }
+              recordSegmentOrigin(origins, ev.id, segs, ev.text);
+            }
+            return { ...s, segments: segs };
+          }),
         );
+      } else if (ev.kind === 'segment-revised') {
+        // P2: an async LLM correction came back. Replace the first occurrence
+        // of the old segment text in its bubble; if the bubble cannot be found
+        // (merged/edited/session switched) silently skip — a wrong bubble must
+        // never be rewritten.
+        const sid = currentIdRef.current;
+        const origins = sid ? segOriginsRef.current.get(sid) : undefined;
+        if (origins) {
+          setSessions((list) =>
+            list.map((s) => {
+              if (s.id !== sid) return s;
+              const revised = applySegmentRevision(s.segments ?? [], origins, {
+                id: ev.id,
+                before: ev.before,
+                after: ev.after,
+              });
+              return revised ? { ...s, segments: revised } : s;
+            }),
+          );
+        }
       }
     };
     const off = window.mc.onAsrEvent(handleAsrEvent);
@@ -855,6 +892,19 @@ export function App() {
     },
     [],
   );
+
+  /** P2: one-click restore of a bubble the async corrector rewrote */
+  const revertSegment = useCallback((segId: number) => {
+    const sid = currentIdRef.current;
+    if (!sid) return;
+    setSessions((list) =>
+      list.map((s) => {
+        if (s.id !== sid) return s;
+        const reverted = revertSegmentRevision(s.segments ?? [], segId);
+        return reverted ? { ...s, segments: reverted } : s;
+      }),
+    );
+  }, []);
 
   const translateSegment = useCallback(
     (seg: TranscriptSegment) => {
@@ -1327,6 +1377,7 @@ export function App() {
           answersHint={t.health.answersDisabled}
           onAsk={(text) => askLlm('segment', text)}
           onTranslate={translateSegment}
+          onRevert={revertSegment}
           onClear={clearTranscript}
           railSplit={settings?.ui.railSplit ?? RAIL_SPLIT_DEFAULT}
           onCommitRailSplit={persistRailSplit}

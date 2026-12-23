@@ -711,3 +711,31 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
   msgs.push({ role: 'user', content: `${contextBlock}\n\n${knowledgeBlock ? knowledgeBlock + '\n\n' : ''}${ask}` });
   return msgs;
 }
+
+// ---------- P2: async transcript correction ----------
+
+/**
+ * Prompt for the cheap async correction call (P2). The model sees the line in
+ * question plus a little recent transcript, and is asked to return the line
+ * only — no explanation, no expansion; unchanged when nothing is wrong. Kept
+ * separate from the answer prompts because it is one small billed request per
+ * candidate line and must not carry the answer persona/style layers.
+ */
+export function buildCorrectMessages(text: string, recent: string[] = []): ChatMessage[] {
+  const tail = recent
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(-6);
+  const system = [
+    '你是语音识别的纠错器。只修正其中的技术术语、专有名词、英文缩写的同音错字，以及明显的标点错误。',
+    '不要扩写、不要解释、不要添加原文没有的内容。',
+    '只输出纠正后的这一行文本；如果不需要修改，原样输出。',
+  ].join('\n');
+  const user = [...(tail.length ? [`【上文】\n${tail.join('\n')}`] : []), `【待纠错】\n${text.trim()}`].join(
+    '\n\n',
+  );
+  return [
+    { role: 'system', content: system },
+    { role: 'user', content: user },
+  ];
+}

@@ -445,6 +445,17 @@ describe('SettingsStore', () => {
     expect(s2.getPublic().asr.localRealtime.model).toBe('paraformer-zh-streaming');
   });
 
+  it('P2: defaults llm.asyncCorrection off and round-trips an explicit true', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    expect(s.data.llm.asyncCorrection).toBe(false);
+    expect(s.getPublic().llm.asyncCorrection).toBe(false);
+
+    s.applyPatch({ llm: { asyncCorrection: true } });
+    const s2 = new SettingsStore(file, fakeCipher);
+    expect(s2.data.llm.asyncCorrection).toBe(true);
+    expect(s2.getPublic().llm.asyncCorrection).toBe(true);
+  });
+
   it('P0-2: defaults asr.streamMode to per-utterance and only accepts the exact persistent string', () => {
     const s = new SettingsStore(file, fakeCipher);
     expect(s.data.asr.streamMode).toBe('per-utterance');

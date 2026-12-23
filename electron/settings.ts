@@ -99,6 +99,9 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       // `speculativeAskMigrated` lets an existing profile that never chose keep
       // this value while a profile that DID choose keeps its own.
       speculativeAsk: true,
+      // P2: async LLM correction of the transcript. Off by default — it costs
+      // one extra call per term-like line and visibly rewrites bubbles.
+      asyncCorrection: false,
       personas: [],
       activePersonaId: '',
       // upgrade P1: routing off by default — single provider stays the zero-
@@ -345,6 +348,7 @@ export function mergeSettingsWithDefaults(
       ...llm,
       answerRichness: isRichness(richness) ? richness : defaults.llm.answerRichness,
       answerExpertise: isExpertise(expertise) ? expertise : defaults.llm.answerExpertise,
+      asyncCorrection: raw.llm?.asyncCorrection === true,
       personas: personas === undefined ? llm.personas : sanitizePersonas(personas),
       routing: {
         ...dr,
@@ -838,6 +842,7 @@ export class SettingsStore {
         answerRichness: d.llm.answerRichness ?? DEFAULT_RICHNESS,
         answerExpertise: d.llm.answerExpertise ?? DEFAULT_EXPERTISE,
         speculativeAsk: !!d.llm.speculativeAsk,
+        asyncCorrection: d.llm.asyncCorrection === true,
         personas: d.llm.personas ?? [],
         activePersonaId: d.llm.activePersonaId ?? '',
         promptPersona: d.llm.promptPersona,

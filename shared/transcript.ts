@@ -27,6 +27,12 @@ export interface TranscriptSegment {
   /** end-to-end latency (speech end -> rendered), for the HUD */
   e2eMs?: number;
   inferMs?: number;
+  /**
+   * P2: the bubble text before an async LLM revision rewrote it. Present only
+   * when a revision was applied, so the UI can mark it and offer a one-click
+   * restore (see revertSegmentRevision).
+   */
+  rawText?: string;
 }
 
 export interface AppendOptions {
@@ -123,4 +129,88 @@ export function percentile(values: readonly number[], p: number): number | undef
   const sorted = [...values].sort((x, y) => x - y);
   const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
   return sorted[idx];
+}
+
+// ---------- P2: async LLM segment revisions ----------
+
+/**
+ * Where one worker segment landed in the UI list. The renderer records this on
+ * append because `appendSegment` may merge the new text into the previous
+ * bubble, and the renderer re-ids every bubble — so the worker's own id cannot
+ * find the bubble by itself.
+ */
+export interface SegmentOrigin {
+  bubbleId: number;
+  /** the trimmed text this segment contributed (for locating the tail in a merge) */
+  contributedText: string;
+}
+
+export interface SegmentRevision {
+  /** the worker's segment id (AsrSegmentEvent.id) */
+  id: number;
+  before: string;
+  after: string;
+}
+
+/**
+ * Record the bubble a worker segment landed in after `appendSegment`. The last
+ * bubble is correct in both cases: a merge keeps the previous bubble's id, an
+ * append creates a new last bubble whose id is the same one.
+ */
+export function recordSegmentOrigin(
+  origins: Map<number, SegmentOrigin>,
+  workerSegId: number,
+  list: readonly TranscriptSegment[],
+  contributedText: string,
+): void {
+  const last = list[list.length - 1];
+  if (!last) return;
+  origins.set(workerSegId, { bubbleId: last.id, contributedText: contributedText.trim() });
+}
+
+/**
+ * Apply a `segment-revised` event: replace the first occurrence of `before` in
+ * the mapped bubble with `after`, and keep the original text in `rawText`.
+ * Returns null when the bubble or the text cannot be located — the caller
+ * silently skips in that case (a merged or edited bubble may no longer contain
+ * the exact `before`).
+ */
+export function applySegmentRevision(
+  list: readonly TranscriptSegment[],
+  origins: ReadonlyMap<number, SegmentOrigin>,
+  rev: SegmentRevision,
+): TranscriptSegment[] | null {
+  const origin = origins.get(rev.id);
+  if (!origin || !rev.before) return null;
+  const idx = list.findIndex((s) => s.id === origin.bubbleId);
+  if (idx < 0) return null;
+  const seg = list[idx];
+  const at = seg.text.indexOf(rev.before);
+  if (at < 0) return null;
+  const next = list.slice();
+  next[idx] = {
+    ...seg,
+    text: seg.text.slice(0, at) + rev.after + seg.text.slice(at + rev.before.length),
+    rawText: seg.rawText ?? seg.text,
+  };
+  return next;
+}
+
+/**
+ * One-click restore: put the pre-revision text back and forget `rawText`.
+ * Returns null when the bubble has nothing to revert.
+ */
+export function revertSegmentRevision(
+  list: readonly TranscriptSegment[],
+  bubbleId: number,
+): TranscriptSegment[] | null {
+  const idx = list.findIndex((s) => s.id === bubbleId);
+  if (idx < 0) return null;
+  const seg = list[idx];
+  if (seg.rawText === undefined || seg.rawText === null) return null;
+  const next = list.slice();
+  const restored: TranscriptSegment = { ...seg, text: seg.rawText };
+  delete restored.rawText;
+  next[idx] = restored;
+  return next;
 }
