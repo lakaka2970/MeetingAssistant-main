@@ -163,6 +163,8 @@ export function useSettingsDraft(
   // P1-1: term list switch + the user's own entries
   // P0-2: streaming session lifecycle (per-utterance | persistent)
   const [streamMode, setStreamMode] = useState(settings.asr.streamMode);
+  // P1-2: local pinyin correction (off | dry-run | on)
+  const [localCorrection, setLocalCorrection] = useState(settings.asr.localCorrection);
   const [glossaryOn, setGlossaryOn] = useState(settings.asr.glossary.enabled);
   const [glossaryManual, setGlossaryManual] = useState(settings.asr.glossary.manual.join('、'));
   const [cloudBaseUrl, setCloudBaseUrl] = useState(settings.asr.cloud.baseUrl ?? '');
@@ -455,6 +457,7 @@ export function useSettingsDraft(
           strategy: asrBackend === 'local' ? strategy : undefined,
           moonshineEnabled: asrBackend === 'local' ? moonshine : undefined,
           streamMode,
+          localCorrection,
           glossary: {
             enabled: glossaryOn,
             manual: glossaryManual
@@ -781,6 +784,8 @@ export function useSettingsDraft(
     setMoonshine,
     streamMode,
     setStreamMode,
+    localCorrection,
+    setLocalCorrection,
     glossaryOn,
     setGlossaryOn,
     glossaryManual,

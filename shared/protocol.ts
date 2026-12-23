@@ -39,6 +39,12 @@ export type AsrLanguage = 'auto' | 'chinese' | 'english';
  * stays off by default until measured (guide §5).
  */
 export type AsrStreamMode = 'per-utterance' | 'persistent';
+/**
+ * P1-2: local pinyin correction of ASR text. `off` (default) does nothing;
+ * `dry-run` computes and logs corrections without changing the text (the
+ * observation mode required before enabling); `on` rewrites the text.
+ */
+export type LocalCorrectionMode = 'off' | 'dry-run' | 'on';
 export type AnswerLang = 'chinese' | 'english';
 /** who is speaking: the other party (system audio) vs the user (microphone) */
 export type Speaker = 'them' | 'me';
@@ -364,6 +370,8 @@ export interface SettingsFile {
     moonshineEnabled?: boolean;
     /** P0-2: streaming session lifecycle; default `per-utterance` */
     streamMode?: AsrStreamMode;
+    /** P1-2: local pinyin correction; default `off` */
+    localCorrection?: LocalCorrectionMode;
     /**
      * P1-1: domain term list handed to the ASR engine at run-task, which is the
      * only accuracy knob that costs no latency. On by default; the sources are
@@ -647,6 +655,8 @@ export interface PublicSettings {
     moonshineEnabled: boolean;
     /** P0-2: streaming session lifecycle (default `per-utterance`) */
     streamMode: AsrStreamMode;
+    /** P1-2: local pinyin correction mode (default `off`) */
+    localCorrection: LocalCorrectionMode;
     /** P1-1: term-list switch + the user's own entries (never the derived list) */
     glossary: { enabled: boolean; manual: string[]; vocabularyId: string };
   };
@@ -816,6 +826,7 @@ export interface SettingsPatch {
     strategy?: 'accuracy' | 'balanced' | 'latency';
     moonshineEnabled?: boolean;
     streamMode?: AsrStreamMode;
+    localCorrection?: LocalCorrectionMode;
     glossary?: { enabled?: boolean; manual?: string[]; vocabularyId?: string };
   };
   ui?: {

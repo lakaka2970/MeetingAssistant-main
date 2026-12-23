@@ -220,7 +220,7 @@ settings.json：迁移一次并写回标记、重启后尊重显式关闭、已�
 | 项 | 结果 |
 | --- | --- |
 | `npm run typecheck` | 通过（两个 tsconfig） |
-| `npm test` | **104 文件 / 1399 用例全绿**（基线 1299） |
+| `npm test` | **105 文件 / 1418 用例全绿**（基线 1299） |
 | `npm run build` | 通过 |
 | `npm run latency:local` | `LATENCY_OK`（首字 p50 1 ms，p95 ≤ 50 ms 预算） |
 | `MC_PYTHON=python npm run test:python` | 11 项 OK |
@@ -259,3 +259,29 @@ MC_RT_URL=… MC_RT_KEY=… node tools/latency-asr-win.mjs --passes 5 --stream-m
 
 - 上面的 5 连播 A/B 还没有真实 Key 可跑。
 - 判据：只有 persistent 的 e2e 明显更好、且没有把句子切碎，才改默认值。否则保持现状。
+
+
+---
+
+## 11. M3 · P1-2 本地拼音纠错（默认关闭）
+
+方案要求先用 dry-run 观察、真实录音误改率为 0 才允许开启，所以本轮交付的是**机制 + 开关**，默认 `off`。
+
+- `shared/asrCorrect.ts`：`correctTranscript(text, glossary, opts?)`。只比较 2–6 字纯 CJK 窗口的无声调
+  拼音；完全同音或（词表项 ≥3 字且拼音串编辑距离 ≤1）才改写。跳过：候选本身是词表项、同音歧义（两个
+  词表项同音）、数字相邻、行内/围栏代码与 URL。**ASCII 永远不改**，因此正确英文术语不会被改。
+  `withinOneEdit` 单独导出并测试。
+- `electron/asr/correctionRunner.ts`：`runLocalCorrection(text, mode, terms)` 返回 `{ text, logs }`，
+  把 `off` / `dry-run`（只记录） / `on`（改写）三种行为做成可单测的纯函数；worker 只负责把 logs 打到
+  console 并采用返回的 text。
+- worker：四处 post 之前调用（流式 partial、流式 sentence、本地 partial、本地 segment）。`off` 或术语表
+  为空时早退，调用成本为 0。
+- 设置项 `asr.localCorrection`（`off` | `dry-run` | `on`，默认 `off`，非法值回落 `off`）；UI 在
+  设置 → 语音识别 →「本地术语纠错」；改值触发 ASR 引擎重建。
+- **新增依赖与体积对比**（方案硬性要求）：`pinyin-pro@3.29.5`（MIT，无传递依赖），unpacked 950 KB
+  （`dist` 942 KB：CJS 320 KB + ESM 621 KB + `types` 87 KB），相对 `OPTIMIZATION_PLAN` §0 的优化后
+  `app.asar` 52.3 MB 约 +1.8%。这是本轮唯一新增运行时依赖。备选方案（未做）：改为 devDependency，
+  让 electron-vite 把它打进 `out/main/asrWorker.js`，可省掉 node_modules 里同时打包 CJS+ESM 两份。
+- **未做验收**：真实录音 dry-run 观察（误改率必须 0 才允许把默认从 `off` 提到 `on`）。`dry-run` 日志
+  格式已固定为 `[asr-correct] (dry-run) "非极大值移植"→"非极大值抑制"`，可直接统计误改率。
+- 已知限制：纯拉丁词表项（Redis / Kafka）无法用拼音比较，本项不处理——它们由 P1-1 的 ASR 热词负责。

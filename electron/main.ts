@@ -592,11 +592,16 @@ function bootstrap(): void {
               remoteHost: settings.data.rag?.remoteHost ?? 'https://hf-mirror.com',
             }
           : undefined,
-      // P1-1: only the realtime engines take terms; whisper/HTTP segment ASR
-      // have no field for them, and sending one would be a no-op with a log
-      glossary: backend === 'local-realtime' || backend === 'cloud-realtime' ? buildGlossary() : undefined,
+      // P1-1: only the realtime engines take terms and whisper/HTTP segment ASR
+      // have no field for them — but P1-2's local correction runs on every
+      // backend and needs the terms list, so it is built regardless (the
+      // streaming-only fields stay ignored by the non-streaming engines)
+      glossary: buildGlossary(),
       // P0-2: only the streaming backend reads this; the others ignore it
       streamMode: a.streamMode === 'persistent' ? ('persistent' as const) : ('per-utterance' as const),
+      // P1-2: worker-side pinyin correction; off unless the user opted in
+      localCorrection:
+        a.localCorrection === 'on' ? ('on' as const) : a.localCorrection === 'dry-run' ? ('dry-run' as const) : ('off' as const),
     };
   }
 
@@ -1761,8 +1766,9 @@ function bootstrap(): void {
           // P1-1: the term list is sent at session open, so a change only takes
           // effect on a rebuilt engine — without this the switch looks dead
           patch.asr.glossary !== undefined ||
-          // P0-2: streamMode is read at session open too
-          patch.asr.streamMode !== undefined)
+          // P0-2/P1-2: worker-init options, read only when the engine is built
+          patch.asr.streamMode !== undefined ||
+          patch.asr.localCorrection !== undefined)
       ) {
         // While the wizard is up the engine must NOT be rebuilt per key save:
         // on a first run nothing is configured yet (a restart would spawn the

@@ -1,7 +1,7 @@
 # MeetingAssistant 升级开发指导（2026-12）
 
-> 状态：**M0 / M1 / M2 已实施，M4 已实现开关但未改默认**（2026-12-23）。完成项：`tools/latency-asr-win.mjs`（M0）、KB-1 分档注入 + P0-1 迁移（M1）、P1-1 术语表（M2）、P0-2 长连接开关（M4 的代码部分，默认仍是 `per-utterance`）。
-> 待实施：P0-2 的 A/B（需真实 Key 与 5 连播实测）、P1-2 拼音纠错（M3）、P2 异步纠错（M5）、LOCAL 本机优化（仓库外）。
+> 状态：**M0 / M1 / M2 已实施；M3（P1-2）已实现但默认关闭；M4（P0-2）已实现开关但未改默认**（2026-12-23）。完成项：`tools/latency-asr-win.mjs`（M0）、KB-1 分档注入 + P0-1 迁移（M1）、P1-1 术语表（M2）、P1-2 本地拼音纠错（M3，默认 `off`）、P0-2 长连接开关（M4 的代码部分，默认仍是 `per-utterance`）。
+> 待实施/待测：P0-2 的 A/B（需真实 Key 与 5 连播实测）、P1-2 的真实录音 dry-run 观察（误改率 0 才开 `on`）、P2 异步纠错（M5）、LOCAL 本机优化（仓库外）。
 > 实施时与本文的偏差记录在文末「实施记录」一节。
 > 基线：`feat/v1.0.4-in-app-update` @ `8084b86`，工作区干净
 > 撰写：2026-12-23
@@ -708,7 +708,24 @@ local-tuning/
 - **未做 A/B**：`npm run latency:asr:win -- --backend cloud-realtime` 需要 `MC_RT_KEY`；5 连播实测
   仍然缺。判据未满足前默认保持 `per-utterance`（方案 §5.5）。
 
+### P1-2 — 本地拼音纠错（默认关闭）
+
+- 新增 `shared/asrCorrect.ts`（`correctTranscript` / `withinOneEdit`）、`electron/asr/correctionRunner.ts`
+  （`runLocalCorrection` 的 `off`/`dry-run`/`on` 三模式）与 `test/asrCorrect.spec.ts`（18 例）。
+- **依赖与体积对比**（方案要求新增依赖必须给）：`pinyin-pro@3.29.5`（MIT，无传递依赖），
+  unpacked **950 KB**（`dist` 942 KB：CJS 320 KB + ESM 621 KB + `types` 87 KB）。相对
+  `OPTIMIZATION_PLAN` §0 记录的优化后 `app.asar` 52.3 MB 约 **+1.8%**。这是本轮唯一新增的运行时依赖；
+  若要压掉这部分，可把它改成 devDependency 让 electron-vite 打进入 `asrWorker` 的 bundle（未做）。
+- 判据按方案实现但不放松：只比较 **2–6 字纯 CJK 窗口**；完全同音，或（词表项长度 ≥3 且无声调拼音
+  串编辑距离 ≤1）才改写；**不改 ASCII**（所以正确的英文术语不会被改）；候选本身已是词表项、同音对应
+  多个词表项（歧义）、数字相邻、行内/围栏代码与 URL 一律跳过。
+- 接入点：worker 四处 post 之前（流式 partial / 流式 sentence / 本地 partial / 本地 segment），经
+  `runLocalCorrection` 按模式处理；`dry-run` 只打 `[asr-correct] (dry-run) "…"→"…"` 不改字；`on` 才
+  改写；`off` 时函数立即返回（零成本）。设置项 `asr.localCorrection` 默认 `off`，UI 在
+  设置 → 语音识别 →「本地术语纠错」；改变量会重建 ASR 引擎。
+- **未做验收**：真实录音上 `dry-run` 观察误改率（必须为 0 才允许把默认提到 `on`）。因此默认保持 `off`。
+  另：纯拉丁词表项（如 Redis）无法用拼音比较，本项不处理（由 P1-1 热词覆盖）。
+
 ### 没做的（明确留在此处）
-- P1-2 拼音纠错：**没有可用的离线拼音库**。仓库现在没有任何拼音依赖，新增一个需要先给包体对比（`OPTIMIZATION_PLAN` §1 的规矩）；在拿到体积数字之前不引入。因此本项未实现 —— 这比引入一个来路不明的大包更符合「不误改」红线。
-- P2 异步纠错：依赖 P1-2 的候选检测，随 P1-2 一起推迟。
+- P2 异步纠错：依赖 P1-2 的候选检测，尚未实现（M5）。
 - LOCAL 本机优化：按方案留在 `D:\Work\MeetingAssistant-local-tuning\`（仓库外），本轮未动。

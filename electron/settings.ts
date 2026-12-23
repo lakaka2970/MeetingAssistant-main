@@ -125,6 +125,9 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       // every VAD utterance. Off until measured — the per-utterance finalize is
       // what produced the 872–882 ms local e2e (guide §5.2).
       streamMode: 'per-utterance',
+      // P1-2: local pinyin correction. Off until a dry-run shows zero
+      // mis-changes on real audio (guide §7.5).
+      localCorrection: 'off',
       // P1-1: domain terms cost no latency and fix exactly the errors a later
       // correction pass would have to risk fixing; on by default.
       glossary: { enabled: true, manual: [], vocabularyId: '' },
@@ -295,6 +298,11 @@ function withRetiredModels<T extends { baseUrl?: string; model?: string }>(
   return replacement ? { ...slot, model: replacement } : slot;
 }
 
+/** P1-2: only the three known local-correction modes are accepted */
+function isLocalCorrectionMode(v: unknown): v is 'off' | 'dry-run' | 'on' {
+  return v === 'off' || v === 'dry-run' || v === 'on';
+}
+
 /**
  * Per-section spread merge against the defaults. Unknown keys in the stored
  * file survive (forward compatibility); missing ones get the default.
@@ -360,6 +368,9 @@ export function mergeSettingsWithDefaults(
       // anything other than the exact string falls back to the default: a
       // hand-edited value must not silently switch the engine's lifecycle
       streamMode: raw.asr?.streamMode === 'persistent' ? 'persistent' : 'per-utterance',
+      localCorrection: isLocalCorrectionMode(raw.asr?.localCorrection)
+        ? raw.asr!.localCorrection!
+        : 'off',
       // the term list is user text from disk: sanitized on the way in, exactly
       // like personas, because it reaches a provider request verbatim
       glossary: {
@@ -684,6 +695,9 @@ export class SettingsStore {
       if (rest.streamMode !== undefined) {
         rest.streamMode = rest.streamMode === 'persistent' ? 'persistent' : 'per-utterance';
       }
+      if (rest.localCorrection !== undefined && !isLocalCorrectionMode(rest.localCorrection)) {
+        rest.localCorrection = 'off';
+      }
       Object.assign(this.data.asr, stripUndefined(rest));
       if (localRealtime) {
         this.data.asr.localRealtime = {
@@ -875,6 +889,7 @@ export class SettingsStore {
         strategy: d.asr.strategy ?? 'balanced',
         moonshineEnabled: !!d.asr.moonshineEnabled,
         streamMode: d.asr.streamMode === 'persistent' ? 'persistent' : 'per-utterance',
+        localCorrection: isLocalCorrectionMode(d.asr.localCorrection) ? d.asr.localCorrection : 'off',
         glossary: {
           enabled: d.asr.glossary?.enabled !== false,
           manual: d.asr.glossary?.manual ?? [],

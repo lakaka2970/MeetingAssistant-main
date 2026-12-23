@@ -691,6 +691,12 @@ const zh = {
     streamModePersistent: '长连接（实验）',
     streamModeHint:
       '默认每句话结束就结束本次连接，下一句重新建立——这是本地 872 ms 延迟的关键。长连接保持一条连接、由云端负责断句，成本更低，但可能把句子切碎，尚未实测，默认关闭。',
+    localCorrectionLabel: '本地术语纠错',
+    localCorrectionOff: '关闭（默认）',
+    localCorrectionDryRun: '只记录（不改字）',
+    localCorrectionOn: '开启',
+    localCorrectionHint:
+      '用术语表的拼音比对把「非极大值移植」这类同音错字改回正确术语，纯本地、零延迟。先用「只记录」观察真实录音，误改率为 0 再开启；默认关闭。',
     glossaryLabel: '领域术语表',
     glossaryHint:
       '把知识库里的专业术语、英文缩写提前告诉识别引擎，能明显减少「Redis→瑞迪斯」这类错字，且不增加任何延迟。来源：已绑定的知识库 + 已导入的资料 + 下面的手写补充。',
@@ -1539,6 +1545,12 @@ const en: Dict = {
     streamModePersistent: 'Persistent connection (experimental)',
     streamModeHint:
       'By default each sentence ends its session and the next one reconnects — this is what gives the 872 ms local e2e. Persistent keeps one connection and lets the service endpoint sentences: cheaper, but it can split sentences and has not been measured; off by default.',
+    localCorrectionLabel: 'Local term correction',
+    localCorrectionOff: 'Off (default)',
+    localCorrectionDryRun: 'Log only (no rewrite)',
+    localCorrectionOn: 'On',
+    localCorrectionHint:
+      'Uses the term list\'s pinyin to fix homophone errors (e.g. 非极大值移植 → 非极大值抑制), fully local and zero-latency. Try Log only on real audio first and turn it on once the mis-change rate is 0; off by default.',
     glossaryLabel: 'Domain terms',
     glossaryHint:
       'Tells the ASR engine your technical terms and abbreviations up front, which cuts “Redis → 瑞迪斯” style errors at zero added latency. Sources: the bound knowledge base, your imported documents, and the list below.',

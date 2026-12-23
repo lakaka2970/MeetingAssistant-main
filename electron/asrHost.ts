@@ -23,9 +23,11 @@ export interface AsrHostOptions {
   /** upgrade P1: English fast lane (moonshine-tiny) + strategy mode */
   strategy?: { mode: 'accuracy' | 'balanced' | 'latency'; moonshine: boolean; remoteHost?: string };
   /** P1-1 domain terms; see WorkerInit.glossary in ./asr/contract */
-  glossary?: { contextText?: string; hotwords?: string[] };
+  glossary?: { terms?: string[]; contextText?: string; hotwords?: string[] };
   /** P0-2 streaming session lifecycle; see WorkerInit.streamMode */
   streamMode?: 'per-utterance' | 'persistent';
+  /** P1-2 local pinyin correction mode; see WorkerInit.localCorrection */
+  localCorrection?: 'off' | 'dry-run' | 'on';
 }
 
 export class AsrHost {
@@ -111,6 +113,7 @@ export class AsrHost {
       strategy: opts.strategy,
       glossary: opts.glossary,
       streamMode: opts.streamMode,
+      localCorrection: opts.localCorrection,
     });
   }
 

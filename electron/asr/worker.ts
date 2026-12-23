@@ -25,6 +25,7 @@ import { DEFAULT_STRATEGY_OPTIONS, shouldUseFastEngine, strategyLabel, type AsrS
 import { LanguageRouter, type LidResult } from './langRouter';
 import { captureWallAt, recordPushedAudio, type StreamClock } from './streamClock';
 import { closesSessionOnVadSegment } from './streamPolicy';
+import { runLocalCorrection } from './correctionRunner';
 import type { SegmentCloseReason, WorkerInit, WorkerInMessage, WorkerOutMessage } from './contract';
 
 /** same switch as the main process, so one env var lights up the whole chain */
@@ -78,6 +79,20 @@ let language: 'auto' | string = 'auto';
 let glossary: { contextText?: string; hotwords?: string[] } | undefined;
 /** P0-2: per-utterance (default) finalizes on the local VAD; persistent lets the service */
 let streamMode: 'per-utterance' | 'persistent' = 'per-utterance';
+/** P1-2: local pinyin correction against the glossary terms; default off */
+let glossaryTerms: string[] = [];
+let localCorrection: 'off' | 'dry-run' | 'on' = 'off';
+/**
+ * P1-2: synchronous local correction. `dry-run` computes and logs the would-be
+ * changes but returns the original text; `off` (or a glossary with no eligible
+ * terms) returns immediately so the cost is ~0.
+ */
+function correctText(text: string): string {
+  const r = runLocalCorrection(text, localCorrection, glossaryTerms);
+  for (const line of r.logs) console.log(line);
+  return r.text;
+}
+
 let queue: PendingSegment[] = [];
 let transcribing = false;
 let segCounter = 0;
@@ -123,6 +138,9 @@ async function handleInit(init: WorkerInit): Promise<void> {
   try {
     language = init.language;
     glossary = init.glossary;
+    glossaryTerms = Array.isArray(init.glossary?.terms) ? init.glossary!.terms! : [];
+    localCorrection =
+      init.localCorrection === 'on' ? 'on' : init.localCorrection === 'dry-run' ? 'dry-run' : 'off';
     streamMode = init.streamMode === 'persistent' ? 'persistent' : 'per-utterance';
     if (init.backend === 'cloud-realtime') {
       if (!init.cloud) throw new Error('cloud streaming ASR is not configured');
@@ -205,10 +223,13 @@ function ensureStream(ch: Channel): void {
   const session = engine.openSession(
     {
       onPartial: (text) => {
-        if (!shuttingDown && !isJunkTranscript(text)) post({ type: 'partial', speaker: ch, text });
+        if (shuttingDown) return;
+        const shown = correctText(text);
+        if (!isJunkTranscript(shown)) post({ type: 'partial', speaker: ch, text: shown });
       },
       onSentence: (s) => {
         if (shuttingDown || isJunkTranscript(s.text)) return;
+        const text = correctText(s.text);
         const now = Date.now();
         // what the old arithmetic claimed, for as long as both are reported
         const reconstructed = epoch + s.endMs;
@@ -224,7 +245,7 @@ function ensureStream(ch: Channel): void {
         post({
           type: 'segment',
           id: ++segCounter,
-          text: s.text,
+          text,
           lang: undefined,
           speaker: ch,
           audioMs: Math.max(0, s.endMs - s.beginMs),
@@ -326,7 +347,7 @@ async function doPartial(pcm: Float32Array, channel: Channel): Promise<void> {
     const lang = language === 'auto' ? routers[channel].currentLang : language;
     const r = await engine.transcribe(pcm, lang);
     if (!isJunkTranscript(r.text) && !transcribing) {
-      post({ type: 'partial', speaker: channel, text: r.text });
+      post({ type: 'partial', speaker: channel, text: correctText(r.text) });
     }
   } catch {
     /* partials are best-effort */
@@ -388,7 +409,7 @@ async function pump(): Promise<void> {
       post({
         type: 'segment',
         id: ++segCounter,
-        text: r.text,
+        text: correctText(r.text),
         lang: r.lang ?? (effLang === 'auto' ? undefined : effLang),
         speaker: seg.speaker,
         audioMs,

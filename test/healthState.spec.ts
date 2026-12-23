@@ -56,6 +56,7 @@ function settings(over: Partial<PublicSettings> = {}): PublicSettings {
       strategy: 'balanced',
       moonshineEnabled: false,
       streamMode: 'per-utterance',
+      localCorrection: 'off',
       glossary: { enabled: true, manual: [], vocabularyId: '' },
     },
     ui: {

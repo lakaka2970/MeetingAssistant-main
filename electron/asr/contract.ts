@@ -4,7 +4,7 @@
  * WebGPU later). Do not add engine-specific fields here.
  */
 
-import type { AsrStreamMode, SegmentCloseReason } from '../../shared/protocol';
+import type { AsrStreamMode, LocalCorrectionMode, SegmentCloseReason } from '../../shared/protocol';
 
 /** re-exported so the worker and the host can share one vocabulary */
 export type { SegmentCloseReason };
@@ -27,13 +27,18 @@ export interface WorkerInit {
    * the service's ≤5×400-char rule; `hotwords` is only ever sent to a local
    * sidecar. Absent = no term list, which is the pre-P1-1 behaviour.
    */
-  glossary?: { contextText?: string; hotwords?: string[] };
+  glossary?: { terms?: string[]; contextText?: string; hotwords?: string[] };
   /**
    * P0-2 streaming session lifecycle. Absent/`per-utterance` = the status quo
    * (local VAD closes the session on every line); `persistent` keeps one WS
    * open and lets the service endpoint sentences.
    */
   streamMode?: AsrStreamMode;
+  /**
+   * P1-2 local pinyin correction against `glossary.terms`. Absent = `off`,
+   * which is the pre-P1-2 behaviour; `dry-run` logs only.
+   */
+  localCorrection?: LocalCorrectionMode;
 }
 
 export interface WorkerPcm {

@@ -462,6 +462,25 @@ describe('SettingsStore', () => {
     expect(s2.getPublic().asr.streamMode).toBe('persistent');
   });
 
+  it('P1-2: defaults asr.localCorrection to off and only accepts the three modes', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    expect(s.data.asr.localCorrection).toBe('off');
+    expect(s.getPublic().asr.localCorrection).toBe('off');
+
+    writeFileSync(file, JSON.stringify({ version: 2, asr: { localCorrection: 'ON' } }), 'utf8');
+    const odd = new SettingsStore(file, fakeCipher);
+    expect(odd.data.asr.localCorrection).toBe('off');
+
+    odd.applyPatch({ asr: { localCorrection: 'dry-run' } });
+    const s2 = new SettingsStore(file, fakeCipher);
+    expect(s2.data.asr.localCorrection).toBe('dry-run');
+    expect(s2.getPublic().asr.localCorrection).toBe('dry-run');
+
+    // an invalid runtime value must fall back instead of being stored verbatim
+    s2.applyPatch({ asr: { localCorrection: 'yes' as never } });
+    expect(s2.data.asr.localCorrection).toBe('off');
+  });
+
   it('stores a nested cloud ASR provider + key, round-trips, and never leaks it', () => {
     const s1 = new SettingsStore(file, fakeCipher);
     s1.applyPatch({
