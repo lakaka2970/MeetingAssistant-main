@@ -635,6 +635,41 @@ export function buildOcrAnswerMessages(
 export const HISTORY_USE_LINE =
   '【本题优先】只回答上面这个新问题；它与上一题话题无关时，不要继续或复述上一题的内容，也不要沿用历史里的技术细节。';
 
+/**
+ * Ungrounded private-parameter guardrail (live blind-eval finding 2026-12-24).
+ *
+ * `behavioralGuard` below only covers classifyQuestion === 'behavioral', so a
+ * technical follow-up asking for project parameters ("正式环境超时与心跳口径是多少")
+ * with no retrieved QA/RAG and no web hits fell through to a bare "直接给出我可以
+ * 照着念的回答" and occasionally invented private figures even when clean numbers
+ * sat earlier in history.
+ *
+ * Scoped by BOTH a private-context marker AND a parameter-ask marker so general
+ * CS questions ("TCP TIME_WAIT 持续多久", "线程池核心参数怎么设置") are never
+ * pushed into refusal mode. Injected into the per-turn user message only so the
+ * byte-stable system prefix (KV prefix cache) is untouched.
+ */
+export const UNGROUNDED_PARAM_GUARD_TAG = '【私有参数护栏】';
+export const HISTORY_REF_FOLLOW_LINE =
+  '【承接上文】本题在追问前文已讨论过的口径或参数，请承接并引用历史中的相关结论与数字作答，不要拒答。';
+const PRIVATE_PARAM_SCOPE_RE =
+  /(我们|咱们|刚才|上一轮|前面确认|再确认|确认一遍|定稿|最终|评审|简历|承诺|正式口径|正式环境|正式策略|对外口径|汇报口径|SLA|内部指标|线上|项目里|我的项目|准数|准确数值|准确口径|报一下|直接报)/i;
+const PRIVATE_PARAM_ASK_RE =
+  /(多少|几(?:个|次|条|毫秒|秒|分钟|小时|天)|参数|阈值|上限|下限|指标|间隔|超时|比例|并发|数值|口径|编号|时限|宽限期|窗口|周期|采样率|吞吐|延迟|时延|压缩比|成功率|可用性|重试|保留|留存)/;
+
+export function isPrivateParamQuery(text: string): boolean {
+  const t = (text ?? '').trim();
+  return !!t && PRIVATE_PARAM_SCOPE_RE.test(t) && PRIVATE_PARAM_ASK_RE.test(t);
+}
+
+export function buildUngroundedParamGuard(question: string, hasHistory: boolean): string {
+  if (!isPrivateParamQuery(question)) return '';
+  const rule = hasHistory
+    ? '上方历史就是本题的可用依据：若历史里已有明确一致的数字（阈值、次数、间隔、指标、时限、编号等），直接照抄原数值与单位作答，不要因未检索到资料块而拒答或称没有记录；不改动数字，也不添加历史里没有的新阈值、时限或顺延机制。只有历史确实未给出该数字或前后矛盾时，才说明具体数值需以项目文档/评审记录为准并给通用思路，严禁编造具体数字。'
+    : '本轮未检索到可核实的项目资料，历史中也无可引用的已确认口径。涉及本项目私有数值、比例、时限或编号时，严禁编造或凭印象给数：坦诚说明需以项目文档/压测记录为准，并给出不依赖具体私有数字的通用思路。';
+  return `${UNGROUNDED_PARAM_GUARD_TAG}${rule}通用技术原理题不受此限，正常作答。`;
+}
+
 export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
   if (input.mode === 'translate') {
     return buildTranslateMessages(input.question ?? '');
@@ -710,12 +745,15 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
       q && classifyQuestion(q) === 'behavioral' && !qa?.answer.trim() && !ragBlock
         ? '本次未检索到可用的项目经历资料：不要虚构具体项目、公司或数字，用一两句自然的话说明你会挑一个熟悉的项目来讲并稍作梳理即可。'
         : '';
-    const content = hist.length
-      ? `问题：${q}\n\n${noContextGuard ? noContextGuard + '\n\n' : ''}${HISTORY_USE_LINE}${varRefs.length ? `\n\n${refHead}\n\n${varRefs.join('\n\n')}` : ''}`
+    const paramGuard =
+      !qa?.answer.trim() && !ragBlock && !webBlock ? buildUngroundedParamGuard(q, hist.length > 0) : '';
+    const histRule = paramGuard && hist.length ? HISTORY_REF_FOLLOW_LINE : HISTORY_USE_LINE;
+    const baseContent = hist.length
+      ? `问题：${q}\n\n${noContextGuard ? noContextGuard + '\n\n' : ''}${histRule}${varRefs.length ? `\n\n${refHead}\n\n${varRefs.join('\n\n')}` : ''}`
       : varRefs.length
         ? `${refHead}\n\n${varRefs.join('\n\n')}\n\n问题：${q}${noContextGuard ? `\n\n${noContextGuard}` : ''}`
         : `${q}${noContextGuard ? `\n\n${noContextGuard}` : ''}`;
-    msgs.push({ role: 'user', content });
+    msgs.push({ role: 'user', content: paramGuard ? `${baseContent}\n\n${paramGuard}` : baseContent });
     return msgs;
   }
 
@@ -784,11 +822,14 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
     q && classifyQuestion(q) === 'behavioral' && !qaBlock && !ragBlock
       ? '\n本次未检索到可用的项目经历资料：不要虚构具体项目、公司或数字，用一两句自然的话说明你会挑一个熟悉的项目来讲并稍作梳理即可。'
       : '';
+  const paramGuard =
+    !qaBlock && !ragBlock && !webBlock ? buildUngroundedParamGuard(q, hist.length > 0) : '';
+  const histRule = paramGuard && hist.length ? HISTORY_REF_FOLLOW_LINE : HISTORY_USE_LINE;
   msgs.push({
     role: 'user',
     content: `${contextBlock}\n\n${knowledgeBlock ? knowledgeBlock + '\n\n' : ''}${ask}${behavioralGuard}${
-      hist.length ? `\n\n${HISTORY_USE_LINE}` : ''
-    }`,
+      hist.length ? `\n\n${histRule}` : ''
+    }${paramGuard ? `\n${paramGuard}` : ''}`,
   });
   return msgs;
 }
