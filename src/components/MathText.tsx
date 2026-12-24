@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { splitCodeFences } from '../../shared/codeFences';
@@ -19,9 +19,18 @@ import { CodeBlock, type CodeBlockLabels } from './CodeBlock';
  * generated.
  */
 
+/** Bounded cache: KaTeX renderToString is ~0.5–2 ms per formula; memoizing it
+ *  means unchanged formulas are not re-typeset on every streaming token. */
+const MATH_HTML_CACHE_MAX = 256;
+const mathHtmlCache = new Map<string, string>();
+
 function renderMath(tex: string, display: boolean): string {
+  const key = `${display ? 'D' : 'I'}${tex}`;
+  const cached = mathHtmlCache.get(key);
+  if (cached !== undefined) return cached;
+  let html: string;
   try {
-    return katex.renderToString(tex, {
+    html = katex.renderToString(tex, {
       throwOnError: false,
       displayMode: display,
       strict: false,
@@ -31,13 +40,16 @@ function renderMath(tex: string, display: boolean): string {
     // false, but never let one bad formula take down the whole answer pane.
     // Escape first — the tex comes from model output.
     const raw = `${display ? '$$' : '$'}${tex}${display ? '$$' : '$'}`;
-    return `<span>${escapeHtml(raw)}</span>`;
+    html = `<span>${escapeHtml(raw)}</span>`;
   }
+  if (mathHtmlCache.size >= MATH_HTML_CACHE_MAX) mathHtmlCache.clear();
+  mathHtmlCache.set(key, html);
+  return html;
 }
 
 /** The pre-fence-split renderer, moved here verbatim: an answer without a
  *  fence must reach the DOM exactly as it did before this component existed. */
-function ProseText({ text }: { text: string }) {
+const ProseText = memo(function ProseText({ text }: { text: string }) {
   const segs = useMemo(() => splitMath(text), [text]);
   return (
     <>
@@ -52,7 +64,7 @@ function ProseText({ text }: { text: string }) {
       )}
     </>
   );
-}
+});
 
 /**
  * Answer text arrives from a model (CRLF or a lone CR turns a table into
@@ -65,7 +77,7 @@ function normalizeAnswerText(text: string): string {
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '');
 }
 
-export function MathText({ text, codeLabels }: { text: string; codeLabels?: CodeBlockLabels }) {
+export const MathText = memo(function MathText({ text, codeLabels }: { text: string; codeLabels?: CodeBlockLabels }) {
   // a trailing bare fence mid-stream yields body: '' — drop it rather than
   // paint an empty framed block with three buttons around nothing
   const segs = useMemo(
@@ -83,4 +95,4 @@ export function MathText({ text, codeLabels }: { text: string; codeLabels?: Code
       )}
     </>
   );
-}
+});

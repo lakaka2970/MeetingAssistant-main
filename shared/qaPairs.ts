@@ -498,17 +498,31 @@ function bigrams(s: string): Set<string> {
  * cheap gate/booster next to the embedding cosine: it is what turns a literally
  * identical question into a guaranteed direct hit without any model call.
  */
-export function questionSimilarity(a: string, b: string): number {
-  const x = normalizeQuestion(a);
-  const y = normalizeQuestion(b);
-  if (!x || !y) return 0;
-  if (x === y) return 1;
-  const ba = bigrams(x);
-  const bb = bigrams(y);
+export interface QuestionLexicalProfile {
+  norm: string;
+  bigrams: Set<string>;
+}
+
+/** Precomputed lexical form of a question — cache per stored QA record. */
+export function questionLexicalProfile(s: string): QuestionLexicalProfile {
+  const norm = normalizeQuestion(s);
+  return { norm, bigrams: bigrams(norm) };
+}
+
+export function profileSimilarity(a: QuestionLexicalProfile, b: QuestionLexicalProfile): number {
+  if (!a.norm || !b.norm) return 0;
+  if (a.norm === b.norm) return 1;
+  const ba = a.bigrams;
+  const bb = b.bigrams;
   if (!ba.size || !bb.size) return 0;
+  const [small, large] = ba.size <= bb.size ? [ba, bb] : [bb, ba];
   let inter = 0;
-  for (const g of ba) if (bb.has(g)) inter++;
+  for (const g of small) if (large.has(g)) inter++;
   return inter / (ba.size + bb.size - inter);
+}
+
+export function questionSimilarity(a: string, b: string): number {
+  return profileSimilarity(questionLexicalProfile(a), questionLexicalProfile(b));
 }
 
 /** how a pair is stored in the vector index so re-indexing re-embeds it as-is */

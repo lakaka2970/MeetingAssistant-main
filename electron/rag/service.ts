@@ -24,7 +24,7 @@ import {
 } from './vector-store';
 import { CustomNotesManager, MAX_NOTES_CHARS } from '../knowledge/customNotes';
 import { parseQaRecord } from '../../shared/qaPairs';
-import { QA_DIRECT_MIN_COSINE, selectQaHits, type QaHitView } from './qaSelect';
+import { QA_DIRECT_MIN_COSINE, findLexicalQaCandidates, selectQaHits, type QaHitView, type QaSearchHit } from './qaSelect';
 import { KbRetrieval } from './kbRetrieval';
 import { SUMMARIES_PER_RETRIEVAL, belongsToDoc, isSummaryRecord } from './summaries';
 import { planRagTier, questionOverlap, type TierPlan } from '../../shared/ragTiers';
@@ -537,6 +537,9 @@ export class RagService {
     const ranked: { view: MergedHitView; ov: number }[] = [];
     for (const h of hits) {
       const r = h.doc.rec;
+      // QA records are served verbatim through `qa` via findLexicalQaCandidates;
+      // mixing them into document `hits` would inject the same answer twice.
+      if (r.source === 'qa') continue;
       if (r.sessionId && r.sessionId !== sessionId) continue;
       const ov = questionOverlap(q, r.text);
       if (ov <= 0) continue;
@@ -549,7 +552,29 @@ export class RagService {
     return ranked.slice(0, limit).map((x) => x.view);
   }
 
-  async retrieve(query: string, sessionId?: string, topK?: number): Promise<RetrieveResult> {
+  /** in-flight dedupe so concurrent speculative + formal calls share one run */
+  private retrieveInflight = new Map<string, Promise<RetrieveResult>>();
+
+  retrieve(query: string, sessionId?: string, topK?: number): Promise<RetrieveResult> {
+    const q = query.trim();
+    const limit = topK ?? this.deps.getSettings().topK;
+    const key = `${sessionId ?? ''}${String.fromCharCode(0)}${q}${String.fromCharCode(0)}${limit}`;
+    const existing = this.retrieveInflight.get(key);
+    if (existing) return existing;
+    const p = this.retrieveInner(query, sessionId, topK).finally(() => {
+      if (this.retrieveInflight.get(key) === p) this.retrieveInflight.delete(key);
+    });
+    this.retrieveInflight.set(key, p);
+    return p;
+  }
+
+  /**
+   * Model-free lexical retrieval over KB + vector-store docs + exact lexical QA
+   * + lexical facts. Used by cold start, embedder-failure fallback, AND the
+   * caller's hard-budget fallback (so a slow ONNX queue never leaves a live
+   * question with zero material).
+   */
+  async retrieveLexical(query: string, sessionId?: string, topK?: number): Promise<RetrieveResult> {
     const t0 = Date.now();
     const q = query.trim();
     const s = this.deps.getSettings();
@@ -558,7 +583,61 @@ export class RagService {
     if (!s.enabled || q.length < MIN_QUERY_CHARS) return { ...empty, ms: 0 };
     const limit = topK ?? s.topK;
     this.ensureKb();
-    // the knowledge base answers even with no embedder ready — it needs no model
+    const kbHits = this.kb.search(q, Math.max(limit * MERGE_OVERFETCH, 5));
+    const kbAsView: MergedHitView[] = kbHits.map((h) => ({
+      text: h.text,
+      source: '知识库',
+      ref: h.ref,
+      score: h.score,
+    }));
+    const store = this.ensureStore();
+    const storeLexHits = await this.searchStoreLexical(q, limit * MERGE_OVERFETCH, sessionId);
+    const lexHits = mergeRetrieved<MergedHitView>(
+      [
+        { items: kbAsView, key: (h) => `kb:${h.ref}:${h.text.slice(0, 40)}` },
+        { items: storeLexHits, key: (h) => `s:${h.source}:${h.ref}:${h.text.slice(0, 40)}` },
+      ],
+      limit,
+    );
+    const lexTier = this.planTier(q, s, lexHits, []);
+    const blocked = lexTier.tier === 'none';
+
+    // Prepared QA: literal-question match (bigram Jaccard >= 0.62) needs no model.
+    const qaScope = store
+      .allRecords()
+      .filter((r) => r.source === 'qa' && (!r.sessionId || r.sessionId === sessionId));
+    const qa = selectQaHits(q, findLexicalQaCandidates(q, qaScope), 2);
+
+    // Facts: lexical overlap over the session's fact records (facts otherwise
+    // vanish completely whenever the embedder is cold or times out).
+    const factViews = store
+      .allRecords()
+      .filter((r) => r.source === 'fact' && (!r.sessionId || r.sessionId === sessionId))
+      .map((r) => ({ text: r.text, ov: questionOverlap(q, r.text) }))
+      .filter((x) => x.ov >= 0.2)
+      .sort((a, b) => b.ov - a.ov)
+      .slice(0, 4)
+      .map((x) => ({ text: x.text, score: Number(x.ov.toFixed(4)) }));
+
+    return {
+      hits: blocked ? [] : lexHits,
+      facts: factViews,
+      qa,
+      conflicts: blocked ? [] : kbHits.filter((h) => h.conflicting).map((h) => h.ref),
+      tier: lexTier,
+      ms: Date.now() - t0,
+    };
+  }
+
+  private async retrieveInner(query: string, sessionId?: string, topK?: number): Promise<RetrieveResult> {
+    const t0 = Date.now();
+    const q = query.trim();
+    const s = this.deps.getSettings();
+    const untiered: TierPlan = planRagTier({ topLexical: 0, hitCount: 0 }, { enabled: false });
+    const empty: RetrieveResult = { hits: [], facts: [], qa: [], conflicts: [], ms: 0, tier: untiered };
+    if (!s.enabled || q.length < MIN_QUERY_CHARS) return { ...empty, ms: 0 };
+    const limit = topK ?? s.topK;
+    this.ensureKb();
     const kbHits = this.kb.search(q, Math.max(limit * MERGE_OVERFETCH, 5));
     const kbAsView: MergedHitView[] = kbHits.map((h) => ({
       text: h.text,
@@ -567,44 +646,40 @@ export class RagService {
       score: h.score,
     }));
     if (this.embedder.state !== 'ready') {
-      // Cold-start window: combine external pre-chunked KB with lexical hits
-      // from the vector store's imported files so user material is not silent
-      // while bge-m3 loads.
-      const storeLexHits = await this.searchStoreLexical(q, limit * MERGE_OVERFETCH, sessionId);
-      const lexHits = mergeRetrieved<MergedHitView>(
-        [
-          { items: kbAsView, key: (h) => `kb:${h.ref}:${h.text.slice(0, 40)}` },
-          { items: storeLexHits, key: (h) => `s:${h.source}:${h.ref}:${h.text.slice(0, 40)}` },
-        ],
-        limit,
-      );
-      const lexTier = this.planTier(q, s, lexHits, []);
-      const blocked = lexTier.tier === 'none';
-      return {
-        hits: blocked ? [] : lexHits,
-        facts: [],
-        qa: [],
-        conflicts: blocked ? [] : kbHits.filter((h) => h.conflicting).map((h) => h.ref),
-        tier: lexTier,
-        ms: Date.now() - t0,
-      };
+      return this.retrieveLexical(q, sessionId, limit);
     }
+    // Local lexical index is in memory — run it alongside the embedding worker
+    // so it costs zero extra latency and enriches both recall and tiering.
+    const storeLexP = this.searchStoreLexical(q, limit * MERGE_OVERFETCH, sessionId).catch(() => [] as MergedHitView[]);
     try {
-      const qvec = await this.embedder.embedOne(q, 15_000);
+      const [qvec, storeLexHits] = await Promise.all([
+        this.embedder.embedOne(q, 2_500, 'interactive'),
+        storeLexP,
+      ]);
       const store = this.ensureStore();
-      // prepared answers first: they are served to the user directly, so they
-      // must not also ride in as RAG context (the block would appear twice)
-      const qa = selectQaHits(
-        q,
-        store.search(qvec, {
-          topK: 3,
-          minScore: QA_DIRECT_MIN_COSINE,
-          sessionId,
-          sources: ['qa'],
-        }),
-      );
-      // the dense candidates are kept untrimmed until the tier is known: a
-      // blocked tier must return NO hits rather than a list the caller filters
+      // Prepared answers: combine dense QA candidates with literal lexical QA
+      // candidates so an exact wording match is never screened out by the
+      // 0.55 cosine prefilter (nor a non-overlap paraphrase wrongly admitted).
+      const qaRecords = store
+        .allRecords()
+        .filter((r) => r.source === 'qa' && (!r.sessionId || r.sessionId === sessionId));
+      const lexQa = findLexicalQaCandidates(q, qaRecords).slice(0, 4);
+      const denseQa = store.search(qvec, {
+        topK: 5,
+        minScore: 0.2,
+        sessionId,
+        sources: ['qa'],
+      });
+      const seenQa = new Set<string>();
+      const qaCandidates: QaSearchHit[] = [];
+      for (const h of [...lexQa, ...denseQa]) {
+        const id = (h.record as { id?: number }).id;
+        const key = id !== undefined ? `id:${id}` : `t:${h.record.ref}:${h.record.text.slice(0, 60)}`;
+        if (seenQa.has(key)) continue;
+        seenQa.add(key);
+        qaCandidates.push(h);
+      }
+      const qa = selectQaHits(q, qaCandidates);
       const denseAll = store
         .search(qvec, {
           topK: limit * MERGE_OVERFETCH,
@@ -613,13 +688,18 @@ export class RagService {
           excludeSources: ['fact', 'qa'],
         })
         .map(toHitView);
-      const tier = this.planTier(q, s, kbHits, denseAll);
+      const tier = this.planTier(q, s, kbHits, [...denseAll, ...storeLexHits]);
       const hits =
         tier.tier === 'none'
           ? []
           : mergeRetrieved<MergedHitView>([
               { items: kbAsView, key: (h) => `kb:${h.ref}:${h.text.slice(0, 40)}` },
+              // separate RRF lists (not concatenated positions): a lexical-only
+              // rank-0 hit starts at 1/(k+1) instead of behind denseAll's tail.
+              // Shared `d:` key keeps the dense view (with raw cosine) when a
+              // chunk appears in both channels, and sums its RRF rank weight.
               { items: denseAll, key: (h) => `d:${h.source}:${h.ref}:${h.text.slice(0, 40)}` },
+              { items: storeLexHits, key: (h) => `d:${h.source}:${h.ref}:${h.text.slice(0, 40)}` },
             ], limit);
       const facts = store
         .search(qvec, { topK: 4, minScore: Math.max(0.35, s.minScore), sessionId, sources: ['fact'] })
@@ -634,16 +714,7 @@ export class RagService {
       };
     } catch (e) {
       console.warn('[rag] retrieve failed:', (e as Error).message);
-      const kbTier = this.planTier(q, s, kbHits, []);
-      const blocked = kbTier.tier === 'none';
-      return {
-        hits: blocked ? [] : kbAsView,
-        facts: [],
-        qa: [],
-        conflicts: blocked ? [] : kbHits.filter((h) => h.conflicting).map((h) => h.ref),
-        tier: kbTier,
-        ms: Date.now() - t0,
-      };
+      return this.retrieveLexical(q, sessionId, limit);
     }
   }
 
@@ -709,7 +780,7 @@ export class RagService {
         ms: Date.now() - t0,
       };
     }
-    const qvec = await this.embedder.embedOne(query, 15_000);
+    const qvec = await this.embedder.embedOne(query, 5_000, 'interactive');
     const s = this.deps.getSettings();
     const store = this.ensureStore();
     const limit = Math.max(5, s.topK * 2);
@@ -837,7 +908,7 @@ export class RagService {
     const embedResilient = async (texts: string[]): Promise<Float32Array[] | null> => {
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          return await this.embedder.embed(texts, 180_000);
+          return await this.embedder.embed(texts, 180_000, 'background');
         } catch (e) {
           console.warn(`[rag] seed embed attempt ${attempt} failed: ${(e as Error).message}; recycling worker`);
           await this.embedder.dispose();
@@ -911,7 +982,7 @@ export class RagService {
           r.source === 'qa' && typeof r.metadata?.question === 'string' && r.metadata.question
             ? (r.metadata.question as string)
             : r.text;
-        const vectors = await this.embedder.embed(slice.map((r) => embedText(r).slice(0, 2000)));
+        const vectors = await this.embedder.embed(slice.map((r) => embedText(r).slice(0, 2000)), 60_000, 'background');
         for (let j = 0; j < slice.length; j++) {
           const r: RagRecord = slice[j];
           fresh.add({

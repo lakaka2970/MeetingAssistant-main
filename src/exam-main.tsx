@@ -10,6 +10,8 @@ import { createRoot } from 'react-dom/client';
 import { ExamApp } from './exam/ExamApp';
 import './exam/exam.css';
 
+import { installProtectedDomGuards } from './protectedDom';
+installProtectedDomGuards({ forceCursorDefault: true });
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ExamApp />

@@ -20,6 +20,7 @@ import type { UpdateCheck } from './updateCheck';
 export type TrayCommand =
   | 'toggle-window'
   | 'toggle-capture'
+  | 'toggle-pass-through'
   | 'new-session'
   | 'open-settings'
   | 'open-health'
@@ -81,6 +82,10 @@ export interface TrayMenuLabels {
   updateDownloading: (percent: number) => string;
   updateReady: (version: string) => string;
   updateInstalling: string;
+  /** tray row while click-through is active */
+  passThroughActive: string;
+  /** tray row while temporarily interactive during stealth */
+  passThroughInteractive: string;
   quit: string;
   /** tooltip suffix while transcription is running */
   capturing: string;
@@ -90,6 +95,8 @@ export interface TrayMenuLabels {
 export interface TrayMenuState {
   windowVisible: boolean;
   capturing: boolean;
+  /** current mouse pass-through state; null/undefined omits the row (feature inactive) */
+  passThrough?: boolean | null;
   /** the last update check, or nothing until one has run this session */
   update?: UpdateCheck | null;
   /**
@@ -167,6 +174,15 @@ export function buildTrayMenu(state: TrayMenuState, labels: TrayMenuLabels): Tra
       kind: 'command',
     },
     { id: 'new-session', label: labels.newSession, kind: 'command' },
+    ...(typeof state.passThrough === 'boolean'
+      ? [
+          {
+            id: 'toggle-pass-through' as const,
+            label: state.passThrough ? labels.passThroughActive : labels.passThroughInteractive,
+            kind: 'command' as const,
+          },
+        ]
+      : []),
     SEPARATOR,
     { id: 'open-settings', label: labels.settings, kind: 'command' },
     { id: 'open-health', label: labels.serviceStatus, kind: 'command' },

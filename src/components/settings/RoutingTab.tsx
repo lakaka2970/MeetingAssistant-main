@@ -4,6 +4,7 @@ import { laneThinkingEntry, type KeySlot, type SettingsDraft } from './useSettin
 import { ThinkingSelect } from './ThinkingSelect';
 import type { ThinkingBinding } from './types';
 
+import { SafeSelect } from '../SafeSelect';
 /**
  * Per-question-kind routing + failover. Each lane is a full model slot:
  * preset, own key when the provider differs from the primary, and its own
@@ -21,13 +22,13 @@ export function RoutingTab({ d }: { d: SettingsDraft }) {
       <div className="settings-hint">{t.settings.routeHint}</div>
       <div className="settings-row">
         <label>{t.settings.routeEnabled}</label>
-        <select
+        <SafeSelect
           value={d.routeEnabled ? 'on' : 'off'}
           onChange={(e) => d.setRouteEnabled(e.target.value === 'on')}
         >
           <option value="off">{t.settings.autoLaunchOff}</option>
           <option value="on">{t.settings.autoLaunchOn}</option>
-        </select>
+        </SafeSelect>
       </div>
       {d.routeEnabled &&
         lanes.map(([label, value, set, keySlot]) => {
@@ -53,7 +54,7 @@ export function RoutingTab({ d }: { d: SettingsDraft }) {
             <div key={label}>
               <div className="settings-row">
                 <label>{label}</label>
-                <select value={value} onChange={(e) => set(e.target.value)}>
+                <SafeSelect value={value} onChange={(e) => set(e.target.value)}>
                   <option value="">{t.settings.routeNone}</option>
                   {presetsForCapability('text-llm')
                     .filter((p) => p.baseUrl && p.model)
@@ -62,7 +63,7 @@ export function RoutingTab({ d }: { d: SettingsDraft }) {
                         {d.presetName(p)}
                       </option>
                     ))}
-                </select>
+                </SafeSelect>
               </div>
               {thinkingBinding && (
                 <ThinkingSelect

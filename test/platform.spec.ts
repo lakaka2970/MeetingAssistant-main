@@ -14,11 +14,13 @@ describe('platform defaults', () => {
       toggle: 'Command+B',
       shot: 'Command+Shift+S',
       answer: 'Command+Alt+D',
+      interact: 'Command+Alt+P',
     });
     expect(defaultHotkeysForPlatform('win32')).toEqual({
       toggle: 'Control+B',
       shot: 'Control+Shift+S',
       answer: 'Control+Alt+A',
+      interact: 'Control+Alt+P',
     });
   });
 

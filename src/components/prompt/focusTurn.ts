@@ -7,8 +7,12 @@ export interface AnswerTurn {
   kind: TurnKind;
   label: string;
   text: string;
-  status: 'streaming' | 'done' | 'error';
+  status: 'streaming' | 'done' | 'error' | 'cancelled';
   error?: string;
+  /** generation stopped early (length cap / drop / stall); not fed to history */
+  partial?: boolean;
+  /** non-fatal explanation shown beside a partial/cancelled answer */
+  warning?: string;
   /** streamed reasoning_content from a thinking model, collapsed above the answer */
   reasoning?: string;
   /** web sources behind an answer the knowledge base could not cover */

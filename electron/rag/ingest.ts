@@ -50,7 +50,7 @@ export class RagIngestor {
   private async embedAll(texts: string[]): Promise<Float32Array[]> {
     const vectors: Float32Array[] = [];
     for (let i = 0; i < texts.length; i += EMBED_BATCH) {
-      vectors.push(...(await this.embedder.embed(texts.slice(i, i + EMBED_BATCH))));
+      vectors.push(...(await this.embedder.embed(texts.slice(i, i + EMBED_BATCH), 60_000, 'background')));
     }
     return vectors;
   }

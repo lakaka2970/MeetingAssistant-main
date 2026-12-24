@@ -4,6 +4,7 @@
  * turns and knowledge base.
  */
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'fs';
+import { mkdir, writeFile, rename } from 'fs/promises';
 import { dirname } from 'path';
 import type { SessionsFile } from '../shared/protocol';
 
@@ -50,6 +51,11 @@ export function salvageSessionsFile(value: unknown): SessionsFile {
 }
 
 export class SessionStore {
+  private writeChain: Promise<void> = Promise.resolve();
+  private pendingData: SessionsFile | null = null;
+  private pendingResolvers: Array<() => void> = [];
+  private tmpSeq = 0;
+
   constructor(private readonly filePath: string) {}
 
   load(): SessionsFile {
@@ -70,6 +76,50 @@ export class SessionStore {
       renameSync(tmp, this.filePath);
     } catch (e) {
       console.error('[sessions] save failed:', (e as Error).message);
+    }
+  }
+
+  /**
+   * Non-blocking async atomic save (P1-6). Overlapping calls coalesce to the
+   * LATEST snapshot (latest-wins): callers never queue behind a backlog of
+   * stale whole-session JSON stringifications, and only one write runs at a
+   * time so tmp+rename cannot interleave on the same file.
+   */
+  saveAsync(data: SessionsFile): Promise<void> {
+    this.pendingData = data;
+    const p = new Promise<void>((resolve) => {
+      this.pendingResolvers.push(resolve);
+    });
+    this.writeChain = this.writeChain.then(
+      () => this.drainAsync(),
+      () => this.drainAsync(),
+    );
+    return p;
+  }
+
+  /** Wait until every queued async save has landed on disk. */
+  async flush(): Promise<void> {
+    if (this.pendingData) {
+      const latest = this.pendingData;
+      await this.saveAsync(latest);
+    }
+    await this.writeChain;
+  }
+
+  private async drainAsync(): Promise<void> {
+    const data = this.pendingData;
+    if (!data) return;
+    this.pendingData = null;
+    const resolvers = this.pendingResolvers.splice(0);
+    try {
+      await mkdir(dirname(this.filePath), { recursive: true });
+      const tmp = `${this.filePath}.${++this.tmpSeq}.tmp`;
+      await writeFile(tmp, JSON.stringify(data), 'utf8');
+      await rename(tmp, this.filePath);
+    } catch (e) {
+      console.error('[sessions] async save failed:', (e as Error).message);
+    } finally {
+      for (const resolve of resolvers) resolve();
     }
   }
 }

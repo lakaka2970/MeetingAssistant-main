@@ -3,6 +3,7 @@ import { useT } from '../../i18n';
 import type { AnswerExpertise, AnswerRichness } from '../../../shared/answerStyle';
 import type { AnswerPersona } from '../../../shared/personas';
 
+import { SafeSelect } from '../SafeSelect';
 const RICHNESS: AnswerRichness[] = ['concise', 'standard', 'detailed'];
 const EXPERTISE: AnswerExpertise[] = ['casual', 'professional', 'technical'];
 
@@ -99,7 +100,7 @@ export function AnswerStylePopover({
           </div>
           <div className="style-pop-row">
             <span className="style-pop-label">{s.persona}</span>
-            <select
+            <SafeSelect
               className="style-pop-select"
               value={activePersonaId}
               onChange={(e) => onPick({ activePersonaId: e.target.value })}
@@ -110,7 +111,7 @@ export function AnswerStylePopover({
                   {p.name}
                 </option>
               ))}
-            </select>
+            </SafeSelect>
           </div>
           <button
             className="tb-menu-item"

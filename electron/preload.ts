@@ -63,6 +63,11 @@ export interface McApi {
   /** drop a deleted session's vector material (resume/JD/facts) in main */
   deleteSession(sessionId: string): Promise<{ dropped: number }>;
   setStealth(on: boolean): Promise<boolean>;
+  /** passThroughOn=true enables click-through; false enters temporary interact mode. Returns active passThrough. */
+  setPassThrough(on: boolean): Promise<boolean>;
+  /** main -> renderer: effective content protection + pass-through state */
+  onStealthState(cb: (s: { contentProtection: boolean; passThrough: boolean }) => void): () => void;
+  getStealthState(): Promise<{ contentProtection: boolean; passThrough: boolean }>;
   /** v1.0.4: what this machine can do about a newer release, and why not */
   updaterGet(): Promise<UpdaterView>;
   /** the two clicks the overlay may ask for; main re-checks its own gate */
@@ -202,7 +207,7 @@ export interface McApi {
   /** 面试模式持续答 gate: answer this transcript line or stay quiet? */
   gate(p: { requestId: string; line: string; recent: string[] }): Promise<LlmGateResult>;
   /** continuous mode only: warm the speculative retrieval cache with a partial */
-  speculate(p: { text: string; sessionId?: string }): void;
+  speculate(p: { text: string; sessionId?: string; history?: { role: 'user' | 'assistant'; content: string }[] }): void;
   hide(): void;
   quit(): void;
 }
@@ -227,6 +232,13 @@ const api: McApi = {
   saveSessions: (data) => ipcRenderer.send(IPC.sessionsSave, data),
   deleteSession: (sessionId) => ipcRenderer.invoke(IPC.sessionDelete, sessionId),
   setStealth: (on) => ipcRenderer.invoke(IPC.stealthSet, on),
+  setPassThrough: (on) => ipcRenderer.invoke(IPC.passThroughSet, on),
+  getStealthState: () => ipcRenderer.invoke(IPC.stealthStateGet),
+  onStealthState: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, s: { contentProtection: boolean; passThrough: boolean }) => cb(s);
+    ipcRenderer.on(IPC.stealthState, listener);
+    return () => ipcRenderer.removeListener(IPC.stealthState, listener);
+  },
   updaterGet: () => ipcRenderer.invoke(IPC.updaterGet),
   updaterAct: (action) => ipcRenderer.invoke(IPC.updaterAct, action),
   onUpdaterState: (cb) => {

@@ -5,6 +5,7 @@ import {
 } from '../../../shared/searchProviders';
 import type { SettingsDraft } from './useSettingsDraft';
 
+import { SafeSelect } from '../SafeSelect';
 /** screenshot-reading model + the web-search fallback behind knowledge misses */
 export function VisionTab({ d }: { d: SettingsDraft }) {
   const t = d.t;
@@ -49,13 +50,13 @@ export function VisionTab({ d }: { d: SettingsDraft }) {
       </div>
       <div className="settings-row">
         <label>{t.settings.ocrPrefilterLabel}</label>
-        <select
+        <SafeSelect
           value={d.ocrPrefilter ? 'on' : 'off'}
           onChange={(e) => d.setOcrPrefilter(e.target.value === 'on')}
         >
           <option value="off">{t.settings.autoLaunchOff}</option>
           <option value="on">{t.settings.autoLaunchOn}</option>
-        </select>
+        </SafeSelect>
         <span className="settings-inline-hint">{t.settings.ocrPrefilterHint}</span>
       </div>
 
@@ -63,18 +64,18 @@ export function VisionTab({ d }: { d: SettingsDraft }) {
       <div className="settings-hint">{t.settings.webSearchHint}</div>
       <div className="settings-row">
         <label>{t.settings.webSearchEnabled}</label>
-        <select
+        <SafeSelect
           value={d.wsEnabled ? 'on' : 'off'}
           onChange={(e) => d.setWsEnabled(e.target.value === 'on')}
         >
           <option value="off">{t.settings.autoLaunchOff}</option>
           <option value="on">{t.settings.autoLaunchOn}</option>
-        </select>
+        </SafeSelect>
         <span className="settings-inline-hint">{t.settings.webSearchEnabledHint}</span>
       </div>
       <div className="settings-row">
         <label>{t.settings.webSearchProvider}</label>
-        <select
+        <SafeSelect
           value={d.wsProvider}
           onChange={(e) => d.setWsProvider(e.target.value as SearchProviderId)}
         >
@@ -83,7 +84,7 @@ export function VisionTab({ d }: { d: SettingsDraft }) {
               {t.uiLang === 'zh' ? SEARCH_PROVIDERS[id].labelZh : SEARCH_PROVIDERS[id].labelEn}
             </option>
           ))}
-        </select>
+        </SafeSelect>
       </div>
       <div className="settings-row">
         <label>{t.settings.webSearchApiKey}</label>
@@ -154,13 +155,13 @@ export function VisionTab({ d }: { d: SettingsDraft }) {
         <div className="settings-warn">{t.settings.webSearchNoKeyWarn}</div>
       )}
       <div className="settings-row">
-        <label>{t.settings.webSearchMax}</label>        <select value={String(d.wsMax)} onChange={(e) => d.setWsMax(Number(e.target.value))}>
+        <label>{t.settings.webSearchMax}</label>        <SafeSelect value={String(d.wsMax)} onChange={(e) => d.setWsMax(Number(e.target.value))}>
           {[3, 5, 8, 10].map((n) => (
             <option key={n} value={String(n)}>
               {n}
             </option>
           ))}
-        </select>
+        </SafeSelect>
         <span className="settings-inline-hint">{t.settings.webSearchMaxHint}</span>
       </div>
     </>

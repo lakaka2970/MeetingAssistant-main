@@ -4,6 +4,7 @@ import { useT } from '../../i18n';
 import { MathText } from '../MathText';
 import { focusTurn, type AnswerTurn } from './focusTurn';
 
+import { SafeSelect } from '../SafeSelect';
 export type { AnswerTurn, TurnKind } from './focusTurn';
 
 /**
@@ -117,12 +118,20 @@ export function PromptFocus({
         )}
         {turn.text ? (
           <MathText text={turn.text} />
+        ) : turn.status === 'cancelled' ? (
+          t.answer.cancelledNotice
         ) : turn.kind === 'vision' ? (
           t.answer.visionWaiting
         ) : (
           t.answer.genWaiting
         )}
         {turn.status === 'streaming' && <span className="cursor">▍</span>}
+        {turn.status === 'cancelled' && turn.text && (
+          <div className="turn-web-sup-hint">（{t.answer.cancelledNotice}）</div>
+        )}
+        {turn.status === 'done' && (turn.partial || turn.warning) && (
+          <div className="turn-web-sup-hint">（{turn.warning || t.answer.partialNotice}）</div>
+        )}
         {(turn.webSup || turn.webPending) && (
           <div className="turn-web-sup">
             <span className="turn-web-sup-badge">🌐 {t.answer.webSupHeading}</span>
@@ -171,7 +180,7 @@ export function PromptFocus({
             }}
           />
         ) : (
-          <select
+          <SafeSelect
             className="session-select"
             value={currentId}
             onChange={(e) => onSwitch(e.target.value)}
@@ -182,7 +191,7 @@ export function PromptFocus({
                 {s.name}
               </option>
             ))}
-          </select>
+          </SafeSelect>
         )}
         <button
           className="btn btn-sm"
@@ -307,6 +316,11 @@ export function PromptFocus({
                         <span className="prompt-hx-text">{x.label}</span>
                         {x.status === 'error' && <span className="tag tag-err">!</span>}
                         {x.status === 'streaming' && <span className="tag tag-wait">…</span>}
+                        {(x.status === 'cancelled' || (x.status === 'done' && x.partial)) && (
+                          <span className="tag tag-wait" title={x.status === 'cancelled' ? t.answer.cancelledNotice : t.answer.partialNotice}>
+                            {t.answer.partialTag}
+                          </span>
+                        )}
                       </button>
                     ))}
                 </div>

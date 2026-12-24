@@ -1,3 +1,5 @@
+import { normalizeQuestion } from '../../shared/lexicalIndex';
+
 /**
  * Speculative-retrieval cache (pipeline-latency ②): the ASR partial stream
  * prefetches `retrieve` results keyed by the partial's EXACT text, so the
@@ -45,6 +47,14 @@ export class SpeculativeCache<T> {
     }
     return e.p;
   }
+
+  delete(text: string): void {
+    this.entries.delete(text.trim());
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
 }
 
 /** resolve with null after ms — the bounded wait a speculative hit is allowed */
@@ -52,13 +62,11 @@ export const after = (ms: number): Promise<null> =>
   new Promise((res) => setTimeout(() => res(null), ms));
 
 /**
- * Session-scoped speculative cache key. `rag.retrieve` is per-session, but the
- * ASR partial and the final question carry only text; folding the sessionId in
- * (NUL separator — never present in a UUID session id or spoken text) keeps one
- * session's prefetch from being served to another within the TTL. The cache
- * stays generic: this composition lives here so the set and get sides in
- * main.ts derive the identical key from their (sessionId, text) pair.
+ * Session-scoped speculative cache key. Both the speculative prefetch and the
+ * formal `runAsk` pass `retrievalQuery(text, history)` so a follow-up expands
+ * identically on both sides; `normalizeQuestion` then folds punctuation/width/
+ * case noise that ASR partials commonly jitter on while preserving tokens.
  */
 export function specKey(sessionId: string | undefined, text: string): string {
-  return `${sessionId ?? ''}${String.fromCharCode(0)}${text.trim()}`;
+  return `${sessionId ?? ''}${String.fromCharCode(0)}${normalizeQuestion(text)}`;
 }

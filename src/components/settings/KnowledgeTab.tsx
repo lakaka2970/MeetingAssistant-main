@@ -19,6 +19,7 @@ import type {
   SkillView,
 } from '../../../shared/protocol';
 
+import { SafeSelect } from '../SafeSelect';
 const SOURCE_KEYS = {
   resume: 'sourceResume',
   jd: 'sourceJd',
@@ -303,7 +304,7 @@ export function KnowledgeTab({
       {/* ---- status ---- */}
       <div className="settings-row">
         <span className="settings-label">{t.knowledge.modelLabel}</span>
-        <select
+        <SafeSelect
           value={status?.modelKey ?? 'bge-m3'}
           disabled={reindexing}
           onChange={(e) => void reindex(e.target.value)}
@@ -313,7 +314,7 @@ export function KnowledgeTab({
               {t.uiLang === 'zh' ? m.labelZh : m.labelEn}（{m.dim}d · ~{m.sizeHintMb}MB）
             </option>
           ))}
-        </select>
+        </SafeSelect>
         <span className="settings-inline-hint">
           {status?.modelLocal ? t.knowledge.modelLocal : t.knowledge.modelDownload}
         </span>
@@ -395,7 +396,7 @@ export function KnowledgeTab({
       <div className="settings-section">{t.knowledge.tieredTitle}</div>
       <div className="settings-row">
         <label>{t.knowledge.tieredLabel}</label>
-        <select
+        <SafeSelect
           value={tieredOn ? 'on' : 'off'}
           onChange={(e) => {
             const on = e.target.value === 'on';
@@ -407,7 +408,7 @@ export function KnowledgeTab({
         >
           <option value="on">{t.settings.autoLaunchOn}</option>
           <option value="off">{t.settings.autoLaunchOff}</option>
-        </select>
+        </SafeSelect>
       </div>
       <div className="settings-hint">{t.knowledge.tieredHint}</div>
 

@@ -30,6 +30,8 @@ const labels: TrayMenuLabels = {
   updateDownloading: (pct: number) => `downloading ${pct}%`,
   updateReady: (v: string) => `restart to install v${v}`,
   updateInstalling: 'installing',
+  passThroughActive: 'mouse: passthrough',
+  passThroughInteractive: 'mouse: interactive',
   quit: 'quit',
   capturing: 'transcribing',
 };
@@ -237,5 +239,18 @@ describe('tray strings and icon', () => {
     // Electron picks the @2x variant on HiDPI displays by filename convention
     expect(existsSync(join(repoRoot, 'resources', 'tray', 'tray@2x.png'))).toBe(true);
     expect(existsSync(join(repoRoot, 'resources', 'tray', 'trayTemplate@2x.png'))).toBe(true);
+  });
+});
+
+
+describe('pass-through tray entry', () => {
+  it('omits the row when state.passThrough is null and shows state label when set', () => {
+    expect(buildTrayMenu(state(), labels).some((e) => e.id === 'toggle-pass-through')).toBe(false);
+    expect(buildTrayMenu(state({ passThrough: null }), labels).some((e) => e.id === 'toggle-pass-through')).toBe(false);
+    const on = buildTrayMenu(state({ passThrough: true }), labels).find((e) => e.id === 'toggle-pass-through');
+    expect(on?.label).toBe('mouse: passthrough');
+    const off = buildTrayMenu(state({ passThrough: false }), labels).find((e) => e.id === 'toggle-pass-through');
+    expect(off?.label).toBe('mouse: interactive');
+    expect(isRendererCommand('toggle-pass-through')).toBe(false);
   });
 });

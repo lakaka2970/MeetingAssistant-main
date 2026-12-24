@@ -1946,3 +1946,116 @@ body {
   padding: 8px;
   box-sizing: border-box;
 }
+
+
+/* ---------- SafeSelect (DOM-rendered dropdown: protected by WDA, no popup HWND) ---------- */
+.safe-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--input-bg, var(--select-bg));
+  border: 1px solid var(--btn-border);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+  padding: 5px 8px;
+  max-width: 100%;
+  outline: none;
+  vertical-align: middle;
+}
+.safe-select-trigger:hover:not(:disabled),
+.safe-select-trigger:focus-visible,
+.safe-select-trigger.open {
+  border-color: var(--accent);
+}
+.safe-select-trigger:disabled {
+  opacity: 0.55;
+}
+.settings-row .safe-select-trigger {
+  align-self: flex-start;
+  min-width: 170px;
+}
+.safe-select-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.safe-select-caret {
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+.session-select.safe-select-trigger {
+  background: var(--select-bg);
+  font-size: 11px;
+  padding: 3px 6px;
+  max-width: 150px;
+  min-width: 96px;
+}
+.mic-select.safe-select-trigger {
+  background: var(--select-bg);
+  font-size: 11px;
+  padding: 3px 4px;
+  max-width: 90px;
+  min-width: 64px;
+  gap: 3px;
+}
+.style-pop-select.safe-select-trigger {
+  background: var(--select-bg);
+  font-size: 12px;
+  padding: 3px 6px;
+  max-width: 168px;
+}
+
+.safe-select-menu {
+  position: fixed;
+  z-index: 100000;
+  max-height: 248px;
+  overflow-y: auto;
+  padding: 4px;
+  background: #1b202b;
+  border: 1px solid rgba(160, 172, 196, 0.25);
+  border-radius: 8px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.42);
+}
+html[data-theme="light"] .safe-select-menu {
+  background: #ffffff;
+  border-color: rgba(30, 40, 60, 0.16);
+}
+.safe-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text);
+}
+.safe-select-option.active {
+  background: rgba(96, 145, 240, 0.18);
+}
+.safe-select-option.selected {
+  color: #9dc0ff;
+  font-weight: 600;
+}
+html[data-theme="light"] .safe-select-option.selected {
+  color: #1e5fe0;
+}
+.safe-select-option.disabled {
+  opacity: 0.45;
+}
+.safe-select-option-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.safe-select-check {
+  flex-shrink: 0;
+  font-size: 11px;
+}

@@ -31,6 +31,7 @@ import type {
 } from '../../../shared/protocol';
 import type { SetupDict } from '../i18n';
 
+import { SafeSelect } from '../../components/SafeSelect';
 /** ~-48 dBFS: quiet room noise stays below, any real playback rises above */
 const SILENCE_RMS = 0.004;
 /** how long after the last loud frame we still call it 「检测正常」 */
@@ -427,7 +428,7 @@ export function ConnectionStep({
             <span className="setup-field-label">
               {canTap ? t.connection.tapDevice : t.connection.macDevice}
             </span>
-            <select
+            <SafeSelect
               className="setup-select"
               value={themDeviceId}
               onChange={(e) => onThemDeviceId(e.target.value)}
@@ -438,7 +439,7 @@ export function ConnectionStep({
                   {d.label || d.deviceId}
                 </option>
               ))}
-            </select>
+            </SafeSelect>
           </div>
         )}
 
@@ -499,7 +500,7 @@ export function ConnectionStep({
           <>
             <div className="setup-field">
               <span className="setup-field-label">{t.connection.micDevice}</span>
-              <select
+              <SafeSelect
                 className="setup-select"
                 value={micDeviceId}
                 onChange={(e) => onMicDeviceId(e.target.value)}
@@ -510,7 +511,7 @@ export function ConnectionStep({
                     {d.label || d.deviceId}
                   </option>
                 ))}
-              </select>
+              </SafeSelect>
             </div>
             <div className="meter-row">
               <span className="meter-label">{t.connection.level}</span>

@@ -29,17 +29,38 @@ export interface EmbedReadyInfo {
   loadMs: number;
 }
 
+export type EmbedPriority = 'interactive' | 'background';
+
 interface Pending {
   resolve: (vectors: Float32Array[]) => void;
   reject: (err: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+  item?: QueueItem;
+}
+
+interface QueueItem {
+  texts: string[];
+  timeoutMs: number;
+  priority: EmbedPriority;
+  resolve: (vectors: Float32Array[]) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+  reqId?: number;
+  started: boolean;
+  finished: boolean;
 }
 
 export class EmbedClient {
   private child: Electron.UtilityProcess | null = null;
   private pending = new Map<number, Pending>();
   private reqSeq = 1;
-  private chain: Promise<unknown> = Promise.resolve();
+  /** Two priority lanes sharing ONE worker slot so interactive queries never
+   * wait behind a long ingest/reindex backlog (DSH lane-separation principle). */
+  private interactiveQueue: QueueItem[] = [];
+  private backgroundQueue: QueueItem[] = [];
+  private activeCount = 0;
+  private readonly maxConcurrent = 1;
+  private inflightOne = new Map<string, Promise<Float32Array>>();
   private initPromise: Promise<EmbedReadyInfo> | null = null;
   private initKey = '';
   /**
@@ -89,6 +110,8 @@ export class EmbedClient {
       this.setState('error');
       this.failAll(err);
       this.initPromise = null;
+      this.rejectInit = null;
+      if (this.child === child) this.child = null;
       try {
         child.kill();
       } catch {
@@ -103,10 +126,19 @@ export class EmbedClient {
    * is supported but the caller must re-index (dimension change).
    */
   ensure(opts: { modelKey: string; modelsDir: string; remoteHost?: string }): Promise<EmbedReadyInfo> {
-    if (this.initPromise && this.initKey === opts.modelKey) return this.initPromise;
-    if (this.initPromise && this.initKey !== opts.modelKey) {
-      void this.dispose();
+    if (this.initPromise && this.child && this.initKey === opts.modelKey) return this.initPromise;
+    if (this.child) {
+      // Stale or half-dead worker from a previous failed load: retire it before
+      // forking a replacement so it cannot linger or answer late messages.
+      const stale = this.child;
+      this.child = null;
+      try {
+        stale.kill();
+      } catch {
+        /* already gone */
+      }
     }
+    this.initPromise = null;
     this.initKey = opts.modelKey;
     this.setState('loading');
     this.initPromise = new Promise<EmbedReadyInfo>((resolve, reject) => {
@@ -129,16 +161,18 @@ export class EmbedClient {
         this.child = null;
         this.clearWatchdog();
         const err = new Error(
-          code === 0 ? 'embed worker stopped' : `embed worker exited with code ${code}`,
+          code === 0 ? 'embed worker exited with code 0' : `embed worker exited with code ${code}`,
         );
         this.failAll(err);
-        if (this.state !== 'ready') {
-          this.lastError = err.message;
-          this.setState('error');
-          this.rejectInit = null;
-          reject(err);
-          this.initPromise = null;
-        }
+        // Crucial: a worker that crashes AFTER becoming ready used to leave
+        // `initPromise` and `state === 'ready'` set, so ensure() returned a
+        // dead promise forever. Always reset so the next ensure() re-forks.
+        this.initPromise = null;
+        this.ready = null;
+        this.lastError = err.message;
+        this.setState('error');
+        this.rejectInit?.(err);
+        this.rejectInit = null;
       });
       this.post({ type: 'init', modelKey: opts.modelKey, modelsDir: opts.modelsDir, remoteHost: opts.remoteHost });
       this.armWatchdog(child, reject);
@@ -167,9 +201,13 @@ export class EmbedClient {
       case 'embedResult': {
         const p = this.pending.get(msg.reqId);
         if (p) {
-          clearTimeout(p.timer);
           this.pending.delete(msg.reqId);
-          p.resolve(msg.vectors.map(vectorFromB64));
+          if (p.item) {
+            this.settleItem(p.item, msg.vectors.map(vectorFromB64));
+          } else {
+            clearTimeout(p.timer);
+            p.resolve(msg.vectors.map(vectorFromB64));
+          }
         }
         break;
       }
@@ -178,16 +216,21 @@ export class EmbedClient {
         if (msg.reqId !== undefined) {
           const p = this.pending.get(msg.reqId);
           if (p) {
-            clearTimeout(p.timer);
             this.pending.delete(msg.reqId);
-            p.reject(err);
+            if (p.item) {
+              this.settleItemError(p.item, err);
+            } else {
+              clearTimeout(p.timer);
+              p.reject(err);
+            }
           }
         } else {
-          // init failure
+          // init failure: mark broken so a later ensure() forks a clean worker
           this.lastError = msg.message;
           this.setState('error');
-          rejectReady(err);
+          this.rejectInit = null;
           this.initPromise = null;
+          rejectReady(err);
         }
         break;
       }
@@ -202,9 +245,19 @@ export class EmbedClient {
   private failAll(err: Error): void {
     for (const [, p] of this.pending) {
       clearTimeout(p.timer);
+      if (p.item) p.item.finished = true;
       p.reject(err);
     }
     this.pending.clear();
+    for (const item of [...this.interactiveQueue, ...this.backgroundQueue]) {
+      if (item.finished) continue;
+      item.finished = true;
+      clearTimeout(item.timer);
+      item.reject(err);
+    }
+    this.interactiveQueue = [];
+    this.backgroundQueue = [];
+    this.activeCount = 0;
   }
 
   private post(msg: EmbedWorkerIn): void {
@@ -212,32 +265,112 @@ export class EmbedClient {
   }
 
   /**
-   * Embed a batch. Calls are serialised through a promise chain so a burst of
-   * ingest work cannot pile up unbounded GPU/CPU queues in the worker.
+   * Embed a batch through the two-lane scheduler. `background` (ingest, seed,
+   * reindex) yields to `interactive` (live question lookup). The timeout clock
+   * starts at ENQUEUE time, so an item stuck behind a slow backlog times out
+   * and leaves the queue instead of hanging forever.
    */
-  embed(texts: string[], timeoutMs = 60_000): Promise<Float32Array[]> {
+  embed(
+    texts: string[],
+    timeoutMs = 60_000,
+    priority: EmbedPriority = 'background',
+  ): Promise<Float32Array[]> {
     if (!texts.length) return Promise.resolve([]);
     if (!this.child || this.state !== 'ready') {
       return Promise.reject(new Error('embed worker not ready'));
     }
-    const run = (): Promise<Float32Array[]> =>
-      new Promise<Float32Array[]>((resolve, reject) => {
-        const reqId = this.reqSeq++;
-        const timer = setTimeout(() => {
-          this.pending.delete(reqId);
-          reject(new Error(`embed timed out after ${timeoutMs}ms`));
-        }, timeoutMs);
-        this.pending.set(reqId, { resolve, reject, timer });
-        this.post({ type: 'embed', reqId, texts });
-      });
-    const next = this.chain.then(run, run);
-    this.chain = next.catch(() => {});
-    return next;
+    return new Promise<Float32Array[]>((resolve, reject) => {
+      const item: QueueItem = {
+        texts,
+        timeoutMs,
+        priority,
+        resolve,
+        reject,
+        started: false,
+        finished: false,
+        timer: setTimeout(() => {
+          if (item.finished) return;
+          const err = new Error(`embed timed out after ${timeoutMs}ms (priority=${priority}, started=${item.started})`);
+          if (!item.started) {
+            this.removeFromQueues(item);
+            this.settleItemError(item, err);
+          } else {
+            if (item.reqId !== undefined) this.pending.delete(item.reqId);
+            this.settleItemError(item, err);
+          }
+        }, timeoutMs),
+      };
+      item.timer.unref?.();
+      if (priority === 'interactive') this.interactiveQueue.push(item);
+      else this.backgroundQueue.push(item);
+      this.pump();
+    });
   }
 
-  async embedOne(text: string, timeoutMs?: number): Promise<Float32Array> {
-    const [v] = await this.embed([text], timeoutMs);
-    return v;
+  private removeFromQueues(target: QueueItem): void {
+    const filter = (q: QueueItem[]) => q.filter((x) => x !== target);
+    if (target.priority === 'interactive') this.interactiveQueue = filter(this.interactiveQueue);
+    else this.backgroundQueue = filter(this.backgroundQueue);
+  }
+
+  private settleItem(item: QueueItem, vectors: Float32Array[]): void {
+    if (item.finished) return;
+    item.finished = true;
+    clearTimeout(item.timer);
+    item.resolve(vectors);
+    this.finishSlot(item);
+  }
+
+  private settleItemError(item: QueueItem, err: Error): void {
+    if (item.finished) return;
+    item.finished = true;
+    clearTimeout(item.timer);
+    item.reject(err);
+    this.finishSlot(item);
+  }
+
+  private finishSlot(item: QueueItem): void {
+    if (item.started) {
+      item.started = false;
+      this.activeCount = Math.max(0, this.activeCount - 1);
+    }
+    this.pump();
+  }
+
+  private pump(): void {
+    while (this.activeCount < this.maxConcurrent && this.child && this.state === 'ready') {
+      const item = this.interactiveQueue.shift() ?? this.backgroundQueue.shift();
+      if (!item) return;
+      if (item.finished) continue;
+      const reqId = this.reqSeq++;
+      item.reqId = reqId;
+      item.started = true;
+      this.activeCount++;
+      this.pending.set(reqId, {
+        resolve: item.resolve,
+        reject: item.reject,
+        timer: item.timer,
+        item,
+      });
+      this.post({ type: 'embed', reqId, texts: item.texts });
+    }
+  }
+
+  async embedOne(
+    text: string,
+    timeoutMs = 60_000,
+    priority: EmbedPriority = 'interactive',
+  ): Promise<Float32Array> {
+    // Single-flight: identical concurrent queries share one worker call.
+    const existing = this.inflightOne.get(text);
+    if (existing) return existing;
+    const p = this.embed([text], timeoutMs, priority)
+      .then(([v]) => v)
+      .finally(() => {
+        if (this.inflightOne.get(text) === p) this.inflightOne.delete(text);
+      });
+    this.inflightOne.set(text, p);
+    return p;
   }
 
   get dim(): number {

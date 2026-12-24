@@ -278,6 +278,8 @@ export interface SettingsFile {
     answerRichness?: AnswerRichness;
     /** which register to say it in */
     answerExpertise?: AnswerExpertise;
+    /** sampling temperature for factual answers (default 0.25; 0..2) */
+    answerTemperature?: number;
     /**
      * Draft / opt-in (shared/speculativeAsk.ts): answer an obvious question the
      * moment it closes, and retract + re-ask if the interviewer keeps talking,
@@ -403,6 +405,10 @@ export interface SettingsFile {
      * unreachable — without it the phone could only ever show the transcript.
      */
     hotkeyAnswer?: string;
+    /** global hotkey toggling mouse pass-through <-> interact mode during stealth */
+    hotkeyInteract?: string;
+    /** mouse passes through overlay during stealth (default true) */
+    passThroughInStealth?: boolean;
     /**
      * Glance-rail width as a fraction of the prompt-shell width (clamped to
      * 0.10–0.50). Drag-to-set, persisted so the rail keeps its width across
@@ -610,6 +616,7 @@ export interface PublicSettings {
     thinkingByPreset: Record<string, ThinkingLevel>;
     answerRichness: AnswerRichness;
     answerExpertise: AnswerExpertise;
+    answerTemperature?: number;
     speculativeAsk: boolean;
     /** P2: async LLM transcript correction enabled */
     asyncCorrection: boolean;
@@ -675,6 +682,8 @@ export interface PublicSettings {
     hotkeyShot: string;
     /** see SettingsFile.ui.hotkeyAnswer — the dual-screen answer trigger */
     hotkeyAnswer: string;
+    hotkeyInteract: string;
+    passThroughInStealth: boolean;
     /** glance-rail fraction, already clamped by getPublic() */
     railSplit: number;
     /** ⑧ panel backdrop multiplier, already clamped by getPublic() */
@@ -845,6 +854,8 @@ export interface SettingsPatch {
     hotkeyToggle?: string;
     hotkeyShot?: string;
     hotkeyAnswer?: string;
+    hotkeyInteract?: string;
+    passThroughInStealth?: boolean;
     railSplit?: number;
     panelAlpha?: number;
     answerHistoryOpen?: boolean;
@@ -1010,8 +1021,12 @@ export interface StoredTurn {
   kind: 'segment' | 'continuous' | 'free' | 'translate' | 'vision';
   label: string;
   text: string;
-  status: 'streaming' | 'done' | 'error';
+  status: 'streaming' | 'done' | 'error' | 'cancelled';
   error?: string;
+  /** true when generation stopped early (length cap, drop, idle timeout); kept out of buildHistory */
+  partial?: boolean;
+  /** non-fatal notice for a partial/cancelled answer (e.g. length-cap truncation) */
+  warning?: string;
   /** streamed reasoning_content of a thinking model, shown collapsed */
   reasoning?: string;
   /** web sources behind an answer the knowledge base could not cover */
@@ -1237,6 +1252,12 @@ export type LlmEvent =
       /** pipeline-latency ④: per-stage ms of this answer (main-side clocks).
        * retrieveMs = rag.retrieve wall time, ttftMs = ask received → 1st delta */
       timings?: { retrieveMs?: number; ttftMs?: number };
+      /** provider finish_reason ('stop' | 'length' | …) or 'stream_closed' / 'timeout' */
+      finishReason?: string;
+      /** true when the answer stopped early (kept out of next-turn history) */
+      partial?: boolean;
+      /** non-fatal notice shown beside partial/truncated output */
+      warning?: string;
     }
   | { requestId: string; kind: 'error'; message: string };
 
@@ -1557,6 +1578,12 @@ export const IPC = {
   regionCancel: 'region:cancel',
   /** invoke: (boolean) => boolean — toggles content protection live */
   stealthSet: 'stealth:set',
+  /** invoke: (passThroughOn: boolean) => boolean — current active pass-through */
+  passThroughSet: 'pass-through:set',
+  /** main -> renderer: OverlayProtectionState on every effective protection change */
+  stealthState: 'stealth:state',
+  /** invoke: () => { contentProtection, passThrough } — pull initial state without race */
+  stealthStateGet: 'stealth:state-get',
   /** invoke: () => UpdaterView — read the install state on first paint */
   updaterGet: 'updater:get',
   /** invoke: ('download' | 'install') => UpdaterView — the two user actions */

@@ -24,11 +24,19 @@ import {
 import { PANEL_ALPHA_DEFAULT, RAIL_SPLIT_DEFAULT } from '../shared/protocol';
 import {
   clearInFlight,
+  debounceWindowFor,
   markStreamed,
   planAsk,
   startInFlight,
   type InFlightAsk,
 } from '../shared/speculativeAsk';
+import {
+  PERSIST_IDLE_DEBOUNCE_MS,
+  PERSIST_STREAM_INTERVAL_MS,
+  afterFallbackLabel,
+  buildTurnHistory,
+  updateTurnInSessions,
+} from '../shared/sessionTurns';
 import { recordSpecAskEvent, specAskStats } from '../shared/specAskStats';
 import { themSourceFor } from '../shared/platform';
 import { deriveServiceHealth } from '../shared/healthState';
@@ -102,6 +110,18 @@ function deriveName(text: string, fallback: string): string {
 
 export function App() {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
+  const [overlayProt, setOverlayProt] = useState<{ contentProtection: boolean; passThrough: boolean }>({
+    contentProtection: true,
+    passThrough: false,
+  });
+  useEffect(() => {
+    const off = window.mc.onStealthState(setOverlayProt);
+    void window.mc.getStealthState().then(setOverlayProt).catch(() => undefined);
+    return off;
+  }, []);
+  useEffect(() => {
+    document.documentElement.dataset.stealth = overlayProt.contentProtection ? 'true' : 'false';
+  }, [overlayProt.contentProtection]);
   /** v1.0.4: what main says this machine can do about a newer release */
   const [updaterView, setUpdaterView] = useState<UpdaterView | null>(null);
   /** the restart confirmation is open — raised by the banner or by the tray */
@@ -141,6 +161,8 @@ export function App() {
    * worker id, so the current session picks the right translation.
    */
   const segOriginsRef = useRef(new Map<string, Map<number, SegmentOrigin>>());
+  /** sessionId -> (transcript bubbleId -> latest continuous requestId for that bubble) */
+  const turnBubbleRef = useRef(new Map<string, Map<number, string>>());
   const ftSamples = useRef<number[]>([]);
   const sessionsRef = useRef<StoredSession[]>([]);
   const currentIdRef = useRef<string>('');
@@ -186,11 +208,7 @@ export function App() {
   const buildHistory = useCallback((): { role: 'user' | 'assistant'; content: string }[] => {
     const s = sessionsRef.current.find((x) => x.id === currentIdRef.current);
     if (!s) return [];
-    const done = s.turns.filter((t) => t.status === 'done' && t.kind !== 'translate').slice(-HISTORY_TURNS);
-    return done.flatMap((t) => [
-      { role: 'user' as const, content: t.label },
-      { role: 'assistant' as const, content: t.text },
-    ]);
+    return buildTurnHistory(s.turns, HISTORY_TURNS);
   }, []);
 
   /** current session's dual-slot material (resume / JD / rolling memo) */
@@ -221,9 +239,13 @@ export function App() {
       const prev = memoChain.current.get(sid) ?? Promise.resolve();
       const next = prev
         .then(async () => {
+          if (!sessionsRef.current.some((x) => x.id === sid)) return;
           const old = sessionsRef.current.find((x) => x.id === sid)?.memo ?? '';
           const memo = await window.mc.memoUpdate({ memo: old, question, answer, sessionId: sid });
-          if (memo) patchSession(sid, (s) => ({ ...s, memo }));
+          // Session may have been deleted while the memo LLM was running
+          if (memo && sessionsRef.current.some((x) => x.id === sid)) {
+            patchSession(sid, (s) => ({ ...s, memo }));
+          }
         })
         .catch(() => {});
       memoChain.current.set(sid, next);
@@ -266,6 +288,12 @@ export function App() {
           if ((segs[i].speaker ?? 'them') === 'them') {
             questionEndTs = segs[i].endTs;
             if (!question) question = segs[i].text;
+            let bMap = turnBubbleRef.current.get(sid);
+            if (!bMap) {
+              bMap = new Map();
+              turnBubbleRef.current.set(sid, bMap);
+            }
+            bMap.set(segs[i].id, requestId);
             break;
           }
         }
@@ -415,7 +443,13 @@ export function App() {
         setPartials((p) => ({ ...p, [ev.speaker]: ev.text }));
         // ②: warm the RAG cache while the line is still being spoken
         if (continuousRef.current && ev.speaker === 'them') {
-          window.mc.speculate({ text: ev.text, sessionId: currentIdRef.current ?? undefined });
+          const sid = currentIdRef.current;
+          const cur = sid ? sessionsRef.current.find((x) => x.id === sid) : undefined;
+          window.mc.speculate({
+            text: ev.text,
+            sessionId: sid || undefined,
+            history: cur ? buildTurnHistory(cur.turns, HISTORY_TURNS) : undefined,
+          });
         }
       } else if (ev.kind === 'segment') {
         setPartials((p) => ({ ...p, [ev.speaker]: undefined })); // final replaces the live partial
@@ -470,7 +504,48 @@ export function App() {
         // never be rewritten.
         const sid = currentIdRef.current;
         const origins = sid ? segOriginsRef.current.get(sid) : undefined;
-        if (origins) {
+        if (sid && origins) {
+          // Supersede semantics for the answer built on the misheard question:
+          //  - always update the turn label so buildHistory() sees the corrected text;
+          //  - ONLY re-ask when nothing has been rendered yet (still streaming with
+          //    empty text) — once the user is reading an answer we never retract it.
+          const bubbleId = origins.get(ev.id)?.bubbleId;
+          const cur = sessionsRef.current.find((s) => s.id === sid);
+          let labelTargetId: string | undefined;
+          let correctedLabel = '';
+          let reaskFromId: string | undefined;
+          if (cur) {
+            const mappedTurnId = bubbleId !== undefined ? turnBubbleRef.current.get(sid)?.get(bubbleId) : undefined;
+            const target =
+              (mappedTurnId ? cur.turns.find((t) => t.id === mappedTurnId) : undefined) ??
+              [...cur.turns]
+                .reverse()
+                .find(
+                  (t) =>
+                    t.kind === 'continuous' &&
+                    !!t.label &&
+                    t.label !== ev.before &&
+                    ev.before.length >= 2 &&
+                    (t.label === ev.before || t.label.includes(ev.before)),
+                ) ??
+              [...cur.turns].reverse().find((t) => t.kind === 'continuous' && t.label === ev.before);
+            const revSegs = applySegmentRevision(cur.segments ?? [], origins, {
+              id: ev.id,
+              before: ev.before,
+              after: ev.after,
+            });
+            const bubbleText =
+              bubbleId !== undefined ? revSegs?.find((b) => b.id === bubbleId)?.text : undefined;
+            correctedLabel = bubbleText ?? afterFallbackLabel(target?.label ?? '', ev.before, ev.after);
+            if (target && target.kind === 'continuous' && correctedLabel && correctedLabel !== target.label) {
+              labelTargetId = target.id;
+              if (target.status === 'streaming' && !target.text && ev.after.trim()) {
+                reaskFromId = target.id;
+                window.mc.llmCancel(target.id);
+                speechEndRef.current.delete(target.id);
+              }
+            }
+          }
           setSessions((list) =>
             list.map((s) => {
               if (s.id !== sid) return s;
@@ -479,9 +554,18 @@ export function App() {
                 before: ev.before,
                 after: ev.after,
               });
-              return revised ? { ...s, segments: revised } : s;
+              const nextTurns = labelTargetId
+                ? s.turns.map((t) => (t.id === labelTargetId ? { ...t, label: correctedLabel } : t))
+                : s.turns;
+              return revised || nextTurns !== s.turns
+                ? { ...s, ...(revised ? { segments: revised } : {}), turns: nextTurns }
+                : s;
             }),
           );
+          if (reaskFromId && correctedLabel.trim()) {
+            const newReq = askLlmRef.current('continuous', correctedLabel, reaskFromId);
+            inFlightRef.current = startInFlight(newReq, correctedLabel, Date.now());
+          }
         }
       }
     };
@@ -513,21 +597,28 @@ export function App() {
           setHud((s) => ({ ...s, lastFtMs: ftMs, ftP50: percentile(arr, 50), ftP95: percentile(arr, 95) }));
         }
       }
+      // updateTurnInSessions returns original array/session references when
+      // nothing matches or the turn was already cancelled by the user, so late
+      // deltas never revive a cancelled card or re-render unrelated cards.
       setSessions((list) =>
-        list.map((s) => ({
-          ...s,
-          turns: s.turns.map((t) => {
-            if (t.id !== ev.requestId) return t;
-            if (ev.kind === 'delta') return { ...t, text: t.text + ev.text };
-            if (ev.kind === 'reasoning') return { ...t, reasoning: (t.reasoning ?? '') + ev.text };
-            if (ev.kind === 'done') return { ...t, text: ev.text || t.text, status: 'done' };
-            if (ev.kind === 'web') return { ...t, web: ev.sources };
-            if (ev.kind === 'web-pending') return { ...t, webPending: true };
-            if (ev.kind === 'web-sup') return { ...t, webSup: ev.text, webPending: false };
-            if (ev.kind === 'web-done') return { ...t, webPending: false };
-            return { ...t, status: 'error', error: ev.message };
-          }),
-        })),
+        updateTurnInSessions(list, ev.requestId, (t) => {
+          if (ev.kind === 'delta') return { ...t, text: t.text + ev.text };
+          if (ev.kind === 'reasoning') return { ...t, reasoning: (t.reasoning ?? '') + ev.text };
+          if (ev.kind === 'done') {
+            return {
+              ...t,
+              text: ev.text || t.text,
+              status: 'done',
+              partial: ev.partial || undefined,
+              warning: ev.warning,
+            };
+          }
+          if (ev.kind === 'web') return { ...t, web: ev.sources };
+          if (ev.kind === 'web-pending') return { ...t, webPending: true };
+          if (ev.kind === 'web-sup') return { ...t, webSup: ev.text, webPending: false };
+          if (ev.kind === 'web-done') return { ...t, webPending: false };
+          return { ...t, status: 'error', error: ev.message, webPending: false };
+        }),
       );
       // upgrade P1: rolling prefix-cache hit rate over the last 10 answers
       if (ev.kind === 'done' && ev.usage) {
@@ -543,10 +634,10 @@ export function App() {
       }
       // fold finished ANSWER turns into the session memo (async, off-path);
       // translate/vision turns are not interview Q&A
-      if (ev.kind === 'done') {
+      if (ev.kind === 'done' && !ev.partial) {
         const s = sessionsRef.current.find((x) => x.turns.some((t) => t.id === ev.requestId));
         const t = s?.turns.find((x) => x.id === ev.requestId);
-        if (s && t && (t.kind === 'segment' || t.kind === 'continuous' || t.kind === 'free')) {
+        if (s && t && t.status !== 'cancelled' && (t.kind === 'segment' || t.kind === 'continuous' || t.kind === 'free')) {
           enqueueMemoUpdate(s.id, t.label, ev.text || t.text);
         }
       }
@@ -617,12 +708,34 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ---- persist sessions (debounced) ----
+  // ---- persist sessions: fixed-cadence while streaming, debounced when idle ----
+  const latestSaveRef = useRef({ sessions, currentId });
+  latestSaveRef.current = { sessions, currentId };
+  const anyTurnStreaming = useMemo(
+    () => sessions.some((s) => s.turns.some((t) => t.status === 'streaming')),
+    [sessions],
+  );
   useEffect(() => {
-    if (!loaded.current) return;
-    const t = setTimeout(() => window.mc.saveSessions({ sessions, currentId }), 400);
+    if (!loaded.current || !anyTurnStreaming) return;
+    const iv = setInterval(() => {
+      window.mc.saveSessions(latestSaveRef.current);
+    }, PERSIST_STREAM_INTERVAL_MS);
+    return () => clearInterval(iv);
+  }, [anyTurnStreaming]);
+  useEffect(() => {
+    if (!loaded.current || anyTurnStreaming) return;
+    const t = setTimeout(() => window.mc.saveSessions({ sessions, currentId }), PERSIST_IDLE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [sessions, currentId]);
+  }, [sessions, currentId, anyTurnStreaming]);
+  useEffect(() => {
+    const flushNow = (): void => window.mc.saveSessions(latestSaveRef.current);
+    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', flushNow);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      window.removeEventListener('beforeunload', flushNow);
+    };
+  }, []);
 
   // ---- apply UI theme + answer font scale to the document root ----
   useEffect(() => {
@@ -746,7 +859,7 @@ export function App() {
     const timer = setTimeout(() => {
       if (!gateP) fire();
       else void gateP.then((g) => { if (g.verdict === 'answer') fire(); });
-    }, 1100);
+    }, debounceWindowFor(plan.gate));
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -1062,16 +1175,18 @@ export function App() {
     patchSession(currentIdRef.current, (s) => ({ ...s, segments: [] }));
   }, [patchSession]);
 
-  const cancelTurn = useCallback(
-    (id: string) => {
-      window.mc.llmCancel(id);
-      patchSession(currentIdRef.current, (s) => ({
-        ...s,
-        turns: s.turns.map((t) => (t.id === id ? { ...t, status: 'done' } : t)),
-      }));
-    },
-    [patchSession],
-  );
+  const cancelTurn = useCallback((id: string) => {
+    window.mc.llmCancel(id);
+    if (inFlightRef.current?.requestId === id) inFlightRef.current = null;
+    speechEndRef.current.delete(id);
+    setSessions((list) =>
+      updateTurnInSessions(list, id, (t) => ({
+        ...t,
+        status: 'cancelled',
+        webPending: false,
+      })),
+    );
+  }, []);
 
   const createSession = useCallback(() => {
     const s = newSession(tRef.current.app.sessionN(sessionsRef.current.length + 1));
@@ -1257,6 +1372,9 @@ export function App() {
         visionOn={!!settings?.llm.answerWithVision}
         answerLangEn={settings?.llm.answerLang === 'english'}
         stealth={!!settings?.ui.stealth}
+        contentProtected={overlayProt.contentProtection}
+        passThrough={overlayProt.passThrough}
+        onTogglePassThrough={() => void window.mc.setPassThrough(!overlayProt.passThrough)}
         showHud={showHud}
         dual={dual}
         phonesOnline={cOnline}

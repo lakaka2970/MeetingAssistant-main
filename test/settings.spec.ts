@@ -20,7 +20,7 @@ import {
   RAIL_SPLIT_MIN,
 } from '../shared/protocol';
 import { DEFAULT_SEARCH_MAX_RESULTS } from '../shared/searchProviders';
-import { overlayAlphaSupported } from '../shared/platform';
+import { overlayAlphaSupported, defaultHotkeysForPlatform } from '../shared/platform';
 import {
   DEFAULT_EXPERTISE,
   DEFAULT_RICHNESS,
@@ -458,6 +458,27 @@ describe('SettingsStore', () => {
     expect(s2.getPublic().llm.asyncCorrection).toBe(false);
   });
 
+  it('stealth pass-through defaults on with hotkeyInteract and persists explicit off', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    expect(s.data.ui.passThroughInStealth).toBe(true);
+    expect(s.getPublic().ui.passThroughInStealth).toBe(true);
+    expect(s.data.ui.hotkeyInteract).toBe('Control+Alt+P');
+    expect(s.getPublic().ui.hotkeyInteract).toBe('Control+Alt+P');
+
+    s.applyPatch({ ui: { passThroughInStealth: false, hotkeyInteract: 'Alt+P' } });
+    const s2 = new SettingsStore(file, fakeCipher);
+    expect(s2.data.ui.passThroughInStealth).toBe(false);
+    expect(s2.getPublic().ui.passThroughInStealth).toBe(false);
+    expect(s2.getPublic().ui.hotkeyInteract).toBe('Alt+P');
+
+    // legacy settings.json without the fields still gets safe defaults
+    const f2 = file + '.legacy.json';
+    writeFileSync(f2, JSON.stringify({ version: 2, ui: { stealth: true } }), 'utf8');
+    const legacy = new SettingsStore(f2, fakeCipher);
+    expect(legacy.getPublic().ui.passThroughInStealth).toBe(true);
+    expect(legacy.getPublic().ui.hotkeyInteract).toBe('Control+Alt+P');
+  });
+
   it('P0-2: defaults asr.streamMode to per-utterance and only accepts the exact persistent string', () => {
     const s = new SettingsStore(file, fakeCipher);
     expect(s.data.asr.streamMode).toBe('per-utterance');
@@ -648,6 +669,8 @@ describe('migrateSettingsV1ToV2 (pure)', () => {
       railSplit: RAIL_SPLIT_DEFAULT,
       panelAlpha: PANEL_ALPHA_DEFAULT,
       answerHistoryOpen: false,
+      hotkeyInteract: defaultHotkeysForPlatform(process.platform).interact,
+      passThroughInStealth: true,
     });
     // same platform story as ui.displayBackend: a migrated Linux profile gets
     // the PipeWire tap, which is its only route to system audio

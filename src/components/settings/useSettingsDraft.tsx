@@ -45,6 +45,7 @@ import type { SettingsTab } from './types';
 import { ConnectionResult } from '../providers/ConnectionResult';
 import { connectionResultCopy } from '../providers/copy';
 
+import { SafeSelect } from '../SafeSelect';
 export type AsrBackend = 'local' | 'cloud' | 'cloud-realtime' | 'local-realtime';
 export type DraftSetter = (v: string) => void;
 export type ThinkingByPreset = Record<string, ThinkingLevel>;
@@ -176,6 +177,8 @@ export function useSettingsDraft(
   );
   const [hotkeyShot, setHotkeyShot] = useState(settings.ui.hotkeyShot);
   const [hotkeyAnswer, setHotkeyAnswer] = useState(settings.ui.hotkeyAnswer);
+  const [hotkeyInteract, setHotkeyInteract] = useState(settings.ui.hotkeyInteract);
+  const [passThroughInStealth, setPassThroughInStealth] = useState(settings.ui.passThroughInStealth);
   const [examHotkeyOpen, setExamHotkeyOpen] = useState(settings.exam.hotkeyOpen);
   const [examHotkeyAsk, setExamHotkeyAsk] = useState(settings.exam.hotkeyAsk);
   const [examPreferOcr, setExamPreferOcr] = useState(settings.exam.preferOcr);
@@ -388,6 +391,7 @@ export function useSettingsDraft(
       hotkey,
       hotkeyShot,
       hotkeyAnswer,
+      hotkeyInteract,
       examHotkeyOpen,
       examHotkeyAsk,
     ].map((k) => k.trim());
@@ -502,6 +506,8 @@ export function useSettingsDraft(
           hotkeyToggle: hotkey.trim(),
           hotkeyShot: hotkeyShot.trim(),
           hotkeyAnswer: hotkeyAnswer.trim(),
+          hotkeyInteract: hotkeyInteract.trim(),
+          passThroughInStealth,
           fontScale,
           theme,
           panelAlpha,
@@ -572,7 +578,7 @@ export function useSettingsDraft(
     const presets = presetsForCapability(capability).filter((p) => p.baseUrl && p.model);
     const current = findPresetByEndpoint(currentBaseUrl, currentModel, capability);
     return (
-      <select
+      <SafeSelect
         value={current?.id ?? ''}
         onChange={(e) => {
           const p = findPresetById(e.target.value);
@@ -585,7 +591,7 @@ export function useSettingsDraft(
             {presetName(p)}
           </option>
         ))}
-      </select>
+      </SafeSelect>
     );
   };
 
@@ -760,7 +766,7 @@ export function useSettingsDraft(
     baseUrl, model, answerLang, llmThinking, thinkingByPreset, language, hotkey,
     visionBaseUrl, visionModel, visionProxy, ocrPrefilter, asrBackend, strategy, moonshine,
     streamMode, localCorrection, glossaryOn, glossaryManual, cloudBaseUrl, cloudModel,
-    rtBaseUrl, rtModel, rtLocalModel, hotkeyShot, hotkeyAnswer, examHotkeyOpen, examHotkeyAsk,
+    rtBaseUrl, rtModel, rtLocalModel, hotkeyShot, hotkeyAnswer, hotkeyInteract, passThroughInStealth, examHotkeyOpen, examHotkeyAsk,
     examPreferOcr, examWebFallback, speculativeAsk, asyncCorrection, autoLaunch, displayBackend,
     fontScale, theme, panelAlpha, uiLang, themDeviceId, micDeviceId, captureBackend,
     uAuto, uBase, uInstall, cOn, cHttps, cTranscript, cAnswers, cShot, cPhoneOnly, cPort, cControl,
@@ -829,6 +835,10 @@ export function useSettingsDraft(
     setHotkeyShot,
     hotkeyAnswer,
     setHotkeyAnswer,
+    hotkeyInteract,
+    setHotkeyInteract,
+    passThroughInStealth,
+    setPassThroughInStealth,
     examHotkeyOpen,
     setExamHotkeyOpen,
     examHotkeyAsk,

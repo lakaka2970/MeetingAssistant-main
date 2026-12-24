@@ -41,6 +41,7 @@ import { getResourceRoot } from './resourcePaths';
 import { SettingsStore, plainCipher, type SecretCipher } from './settings';
 import { SETUP_READY_MARKER, createSetupWindow } from './setupWindow';
 import { AppTray, trayIconPath } from './tray';
+import { computeOverlayProtection } from '../shared/stealthPassthrough';
 import { isRendererCommand, type TrayCommand, type TrayMenuState } from '../shared/trayMenu';
 import type { UpdaterAction, UpdaterView } from '../shared/protocol';
 import { KnowledgeStore } from './knowledge';
@@ -50,7 +51,7 @@ import { RagService, MIN_QUERY_CHARS, type RetrieveResult } from './rag/service'
 import { isQuestionBankRef, type TierPlan } from '../shared/ragTiers';
 import { createLibraryImporter, emptyImportResult } from './rag/library';
 import { buildAutoKb } from './rag/autoKb';
-import { SpeculativeCache, after, specKey } from './rag/speculative';
+import { SpeculativeCache, specKey } from './rag/speculative';
 import { SkillsManager } from './skills/manager';
 import { extractMemoFacts, formatFactsHint } from './consistency/facts';
 import { NativeAudioCapture } from './audio/nativeCapture';
@@ -94,7 +95,8 @@ import type { RagHitView } from '../shared/protocol';
 import { DOC_EXTENSIONS, LIBRARY_EXTENSIONS, extractDocText, isLibraryExtension } from './docparse';
 import { importGlobalKnowledge } from './globalKnowledgeImport';
 import { basename } from 'path';
-import { chatOnce, chatStream, hasImageContent, type ChatResult, type LlmConfig } from './llm/adapter';
+import { chatOnce, chatStream, hasImageContent, LlmStreamError, type ChatResult, type LlmConfig } from './llm/adapter';
+import { DeltaCoalescer } from './llm/deltaCoalescer';
 import { findPresetByEndpoint } from '../shared/providerCatalog';
 import {
   FailureBook,
@@ -121,6 +123,7 @@ import {
 import { buildPersonaDraftMessages, finalizePersonaDraft } from './llm/personaPrompts';
 import {
   buildStyleDirectives,
+  DEFAULT_ANSWER_TEMPERATURE,
   DEFAULT_EXPERTISE,
   DEFAULT_RICHNESS,
   RICHNESS_MAX_TOKENS,
@@ -410,8 +413,13 @@ function bootstrap(): void {
     if (win && !win.isDestroyed()) win.webContents.send(IPC.asrEvent, ev);
     companion.publishAsr(ev);
   };
-  const publishLlm = (ev: LlmEvent): void => {
+  const desktopDeltaCoalescer = new DeltaCoalescer((ev) => {
     if (win && !win.isDestroyed()) win.webContents.send(IPC.llmEvent, ev);
+  });
+  const publishLlm = (ev: LlmEvent): void => {
+    // Desktop coalesces per-token deltas into 40ms / 24-char frames; the phone
+    // bridge already runs its own delta merge and receives events directly.
+    desktopDeltaCoalescer.push(ev);
     companion.publishLlm(ev);
   };
   /** the window that asked for main-process capture — it gets the level meter
@@ -663,6 +671,10 @@ function bootstrap(): void {
 
   function showWindow(): void {
     if (!win) return;
+    // Explicitly summoned window is meant to be operated with mouse/keyboard;
+    // it returns to pass-through on the first blur/hide.
+    interactOverride = true;
+    applyStealth();
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
@@ -680,6 +692,7 @@ function bootstrap(): void {
     return {
       windowVisible: !!win?.isVisible(),
       capturing,
+      passThrough: passThroughFeatureActive() ? overlayProtection().passThrough : null,
       update: lastUpdateCheck,
       updater: view.allowed ? view.state : null,
     };
@@ -808,12 +821,81 @@ function bootstrap(): void {
    * NSWindowSharingNone (macOS): the window stays interactive locally but is
    * invisible to screen capture. Restored to the preference on capture stop.
    */
-  function applyStealth(): void {
-    if (!win) return;
-    win.setContentProtection(settings.data.ui.stealth || capturing);
+  // Runtime-only override: user explicitly switched the overlay into mouse-interactive
+  // mode. Resets on blur / hide / capture start / stealth toggle so pass-through
+  // re-engages automatically once the user clicks back into the shared app.
+  let interactOverride = false;
+
+  function overlayProtection() {
+    return computeOverlayProtection({
+      stealthSetting: settings.data.ui.stealth,
+      capturing,
+      passThroughSetting: settings.data.ui.passThroughInStealth !== false,
+      interactMode: interactOverride,
+    });
   }
 
+  function passThroughFeatureActive(): boolean {
+    return overlayProtection().contentProtection && settings.data.ui.passThroughInStealth !== false;
+  }
+
+  function applyPassThrough(): void {
+    if (!win || win.isDestroyed()) return;
+    const st = overlayProtection();
+    try {
+      // forward:false is essential — forwarding WM_MOUSEMOVE lets Chromium hover
+      // logic run even while ignoring clicks.
+      win.setIgnoreMouseEvents(st.passThrough, st.passThrough ? { forward: false } : {});
+    } catch (e) {
+      console.warn('[stealth] setIgnoreMouseEvents failed:', (e as Error).message);
+    }
+    if (!win.webContents.isDestroyed()) win.webContents.send(IPC.stealthState, st);
+  }
+
+  function setInteractOverride(on: boolean, focusWindow: boolean): void {
+    interactOverride = on;
+    applyStealth();
+    if (!win || win.isDestroyed()) return;
+    if (on && focusWindow) {
+      if (!win.isVisible()) win.show();
+      win.focus();
+    } else if (!on) {
+      win.blur();
+    }
+    refreshTray();
+  }
+
+  function toggleMouseMode(): void {
+    if (!passThroughFeatureActive()) return;
+    setInteractOverride(!interactOverride, true);
+  }
+
+  function applyStealth(): void {
+    if (!win || win.isDestroyed()) return;
+    const st = overlayProtection();
+    win.setContentProtection(st.contentProtection);
+    applyPassThrough();
+  }
+
+  // Safety net for focus edge cases (non-activating clicks, OS switching focus
+  // without blur on our HWND, script-driven toggles): an unfocused overlay must
+  // never stay mouse-interactive invisibly for long.
+  const passThroughSafetyTimer = setInterval(() => {
+    if (!interactOverride || !win || win.isDestroyed()) return;
+    if (!win.isVisible() || !win.isFocused()) {
+      interactOverride = false;
+      applyPassThrough();
+      refreshTray();
+    }
+  }, 1200);
+  passThroughSafetyTimer.unref();
+  app.on('before-quit', () => clearInterval(passThroughSafetyTimer));
+
   function handleTrayCommand(command: TrayCommand): void {
+    if (command === 'toggle-pass-through') {
+      toggleMouseMode();
+      return;
+    }
     if (command === 'quit') {
       app.quit();
       return;
@@ -981,6 +1063,7 @@ function bootstrap(): void {
     reg(settings.data.ui.hotkeyAnswer, () => {
       if (win && !win.isDestroyed()) win.webContents.send(IPC.answerHotkey);
     });
+    reg(settings.data.ui.hotkeyInteract, () => toggleMouseMode());
     // 做题模式: one hotkey raises the small window, one captures + answers.
     // The ask hotkey opens the window first so a cold press still works.
     reg(settings.data.exam?.hotkeyOpen, () => openExamWindow());
@@ -1365,8 +1448,19 @@ function bootstrap(): void {
       console.log('[window] shown');
       refreshTray();
     });
+    win.on('blur', () => {
+      // Clicking back into the shared app (IDE / meeting / browser) automatically
+      // restores pass-through so hovering our invisible window never touches it.
+      if (interactOverride) {
+        interactOverride = false;
+        applyPassThrough();
+        refreshTray();
+      }
+    });
     win.on('hide', () => {
       console.log('[window] hidden');
+      interactOverride = false;
+      applyPassThrough();
       refreshTray();
       noticeWindowHidden();
     });
@@ -1700,6 +1794,7 @@ function bootstrap(): void {
     console.log('[main] capture started');
     lastCaptureStartedAt = new Date().toISOString();
     capturing = true;
+    interactOverride = false;
     applyStealth(); // auto-hide: force content protection while a meeting runs
     refreshTray(); // 开始转写 -> 停止转写
     // upgrade P0: warm the RAG stack in the background (model load/download)
@@ -1743,12 +1838,14 @@ function bootstrap(): void {
         patch.ui?.hotkeyToggle !== undefined ||
         patch.ui?.hotkeyShot !== undefined ||
         patch.ui?.hotkeyAnswer !== undefined ||
+        patch.ui?.hotkeyInteract !== undefined ||
         patch.exam?.hotkeyOpen !== undefined ||
         patch.exam?.hotkeyAsk !== undefined
       ) {
         registerHotkeys();
       }
-      if (patch.ui?.stealth !== undefined) {
+      if (patch.ui?.stealth !== undefined || patch.ui?.passThroughInStealth !== undefined) {
+        interactOverride = false;
         applyStealth();
       }
       // turning installing on or off changes which menu entries and which banner
@@ -2077,7 +2174,10 @@ function bootstrap(): void {
       if (dropped) console.log(`[rag] ${slot} cleared: dropped ${dropped} chunks`);
       return { dropped };
     });
-    ipcMain.handle(IPC.sessionsLoad, () => sessionStore.load());
+    ipcMain.handle(IPC.sessionsLoad, async () => {
+      await sessionStore.flush();
+      return sessionStore.load();
+    });
     ipcMain.on(IPC.sessionsSave, (_e, data) => {
       // The renderer owns this file, but the payload arrives as `unknown` and
       // the phone-facing snapshot below dereferences it on every `st` echo —
@@ -2093,7 +2193,7 @@ function bootstrap(): void {
       // ⑦ the phone's `st.session` and `hx` snapshot are read from here, so the
       // bridge never has to touch sessions.json while a command is in flight
       ctlSessions = file;
-      sessionStore.save(file);
+      void sessionStore.saveAsync(file);
       companion.publishState();
     });
     // ⑦ `continuous` lives in the renderer; main only learns it second-hand
@@ -2106,6 +2206,10 @@ function bootstrap(): void {
     ipcMain.handle(IPC.sessionDelete, (_e, sessionId: string) => {
       const id = String(sessionId ?? '');
       if (!id) return { dropped: 0 };
+      // Invalidate any in-flight memo LLM call and speculative prefetch for
+      // this session so late results cannot write facts back into a deleted KB.
+      sessionMemoEpoch.set(id, (sessionMemoEpoch.get(id) ?? 0) + 1);
+      specCache.clear();
       const dropped = rag.dropSession(id);
       if (dropped) console.log(`[rag] session deleted: dropped ${dropped} chunks`);
       return { dropped };
@@ -3015,10 +3119,15 @@ function bootstrap(): void {
       const requestId = String(p?.requestId ?? '');
       const h = heuristic(line);
       if (h.verdict) {
-        const cached = gateMemory.get(line.slice(0, 120));
-        if (cached && cached !== 'pending') return { requestId, verdict: cached, via: 'heuristic', ms: 0 } as LlmGateResult;
         gateMemory.set(line.slice(0, 120), h.verdict);
         return { requestId, verdict: h.verdict, via: 'heuristic', ms: Date.now() - t0 } as LlmGateResult;
+      }
+      // Ambiguous lines: consult the model-verdict cache BEFORE paying for a
+      // classifier round-trip (previously gateMemory.get lived only inside the
+      // heuristic branch, so model results were written but never read).
+      const cached = gateMemory.get(line.slice(0, 120));
+      if (cached && cached !== 'pending') {
+        return { requestId, verdict: cached, via: 'model', ms: Date.now() - t0 } as LlmGateResult;
       }
       const apiKey = settings.getLlmApiKey();
       if (!apiKey && settings.data.llm.providerId !== 'ollama')
@@ -3061,27 +3170,36 @@ function bootstrap(): void {
     // below is what decides whether this stays on.
     const SPECULATIVE_RETRIEVAL = true;
     const SPEC_DEBOUNCE_MS = 300;
-    const SPEC_REUSE_WAIT_MS = 400;
+    /** hard cap on retrieval delay before the answer starts streaming */
+    const RETRIEVE_HARD_BUDGET_MS = 350;
     const specCache = new SpeculativeCache<RetrieveResult | null>();
     let specTimer: NodeJS.Timeout | undefined;
     let specHits = 0;
     let specMisses = 0;
-    ipcMain.on(IPC.llmSpeculate, (_e, p: { text?: string; sessionId?: string }) => {
-      if (!SPECULATIVE_RETRIEVAL) return;
-      const text = String(p?.text ?? '').trim();
-      if (!text) return;
-      if (p?.sessionId) lastKnownSessionId = String(p.sessionId);
-      if (specTimer) clearTimeout(specTimer);
-      specTimer = setTimeout(() => {
-        // speculation never spawns the worker or waits for a download
-        if (rag.status().state !== 'ready') return;
-        if (text.length < MIN_QUERY_CHARS) return;
-        specCache.set(
-          specKey(p?.sessionId, text),
-          rag.retrieve(text, p?.sessionId).catch(() => null),
-        );
-      }, SPEC_DEBOUNCE_MS);
-    });
+    ipcMain.on(
+      IPC.llmSpeculate,
+      (_e, p: { text?: string; sessionId?: string; history?: { role: 'user' | 'assistant'; content: string }[] }) => {
+        if (!SPECULATIVE_RETRIEVAL) return;
+        const text = String(p?.text ?? '').trim();
+        if (!text) return;
+        if (p?.sessionId) lastKnownSessionId = String(p.sessionId);
+        if (specTimer) clearTimeout(specTimer);
+        const history = Array.isArray(p?.history) ? p!.history! : undefined;
+        const sessionId = p?.sessionId;
+        specTimer = setTimeout(() => {
+          // speculation never spawns the worker or waits for a download
+          if (rag.status().state !== 'ready') return;
+          if (text.length < MIN_QUERY_CHARS) return;
+          // Identical retrieval query + key as runAsk so a prefetched follow-up
+          // actually hits the formal question's cache entry.
+          const rQuery = retrievalQuery(text, history);
+          specCache.set(
+            specKey(sessionId, rQuery),
+            rag.retrieve(rQuery, sessionId).catch(() => null),
+          );
+        }, SPEC_DEBOUNCE_MS);
+      },
+    );
 
     // ---- upgrade P1.5: main-process loopback capture (Windows WASAPI / Linux PipeWire) ----
     ipcMain.on(IPC.nativeCaptureStart, (_e, deviceId?: string) => {
@@ -3203,8 +3321,15 @@ function bootstrap(): void {
     });
     ipcMain.handle(IPC.stealthSet, (_e, on: boolean) => {
       settings.applyPatch({ ui: { stealth: on } });
+      interactOverride = false;
       applyStealth();
       return on;
+    });
+    ipcMain.handle(IPC.stealthStateGet, () => overlayProtection());
+    ipcMain.handle(IPC.passThroughSet, (_e, passThroughOn: boolean) => {
+      // Entering interact mode also focuses the window so click-away emits blur.
+      setInteractOverride(!passThroughOn, !passThroughOn);
+      return overlayProtection().passThrough;
     });
     // ---- v1.0.4 in-app install ----
     ipcMain.handle(IPC.updaterGet, () => updaterView());
@@ -3240,6 +3365,8 @@ function bootstrap(): void {
     // upgrade P1: per-kind routing + failover; the book remembers providers
     // that just failed so the next request reorders them to the back.
     const llmControllers = new Map<string, AbortController>();
+    /** bumped on session delete so late memo LLM results never re-pollute a dead session */
+    const sessionMemoEpoch = new Map<string, number>();
     const llmFailures = new FailureBook();
 
     const resolvePrimaryEndpoint = (): Endpoint => ({
@@ -3263,14 +3390,19 @@ function bootstrap(): void {
     });
     const runAsk = async (payload: LlmAskPayload): Promise<void> => {
       if (payload.sessionId) lastKnownSessionId = payload.sessionId;
-      const sendEv = (ev: LlmEvent): void => publishLlm(ev);
+      const ac = new AbortController();
+      // After cancellation every late event is dropped — the renderer already
+      // marked the turn `cancelled` locally and never revives it.
+      const sendEv = (ev: LlmEvent): void => {
+        if (ac.signal.aborted) return;
+        publishLlm(ev);
+      };
       const primary = resolvePrimaryEndpoint();
       // keyless primary is only valid for providers that need no key (Ollama)
       if (!primary.apiKey && settings.data.llm.providerId !== 'ollama') {
         sendEv({ requestId: payload.requestId, kind: 'error', message: T().noApiKey });
         return;
       }
-      const ac = new AbortController();
       // pipeline-latency ④: the whole ask is timed against this; ttft is the
       // number the user actually feels (question received → first token out)
       const askT0 = Date.now();
@@ -3342,24 +3474,61 @@ function bootstrap(): void {
           payload.mode === 'free'
             ? freeQuestion ?? ''
             : payload.question || payload.recentTranscript?.at(-1) || '';
-        // speculative reuse: exact text only, and an in-flight guess that has
-        // not landed within the wait budget loses to a real retrieve
+        // Speculative and formal retrieval share ONE retrieval query and ONE
+        // cache key (both use retrievalQuery + normalized specKey), and reuse
+        // the in-flight promise instead of launching a duplicate embedding job.
+        // The formal question never waits longer than RETRIEVE_HARD_BUDGET_MS:
+        // past that it answers immediately from the model-free lexical channels.
+        const retrieveStart = Date.now();
+        const rQuery = retrievalQuery(q, payload.history);
+        const rKey = specKey(payload.sessionId, rQuery);
+        const specP = SPECULATIVE_RETRIEVAL ? specCache.get(rKey) : undefined;
+        const liveP = (specP ?? rag.retrieve(rQuery, payload.sessionId)).catch(() => null);
+        type RaceOutcome =
+          | { kind: 'ok'; value: RetrieveResult | null }
+          | { kind: 'timeout' }
+          | { kind: 'aborted' };
+        let budgetTimer: NodeJS.Timeout | undefined;
+        const signal = ac.signal;
+        let onAbortBudget: (() => void) | undefined;
+        const raceResult = await Promise.race([
+          liveP.then((value): RaceOutcome => ({ kind: 'ok', value })),
+          new Promise<RaceOutcome>((res) => {
+            budgetTimer = setTimeout(() => res({ kind: 'timeout' }), RETRIEVE_HARD_BUDGET_MS);
+          }),
+          new Promise<RaceOutcome>((res) => {
+            if (signal.aborted) {
+              res({ kind: 'aborted' });
+              return;
+            }
+            onAbortBudget = () => res({ kind: 'aborted' });
+            signal.addEventListener('abort', onAbortBudget, { once: true });
+          }),
+        ]);
+        if (budgetTimer) clearTimeout(budgetTimer);
+        if (onAbortBudget) signal.removeEventListener('abort', onAbortBudget);
+        if (ac.signal.aborted || raceResult.kind === 'aborted') return;
+
         let r: RetrieveResult;
-        const specP = SPECULATIVE_RETRIEVAL ? specCache.get(specKey(payload.sessionId, q)) : undefined;
-        const raced = specP ? await Promise.race([specP, after(SPEC_REUSE_WAIT_MS)]) : null;
-        if (raced) {
-          r = raced;
-          specHits++;
-          console.log(
-            `[spec] hit ${specHits}/${specHits + specMisses}` + (VERBOSE_LOGS ? `: "${q.slice(0, 40)}"` : ''),
-          );
+        if (raceResult.kind === 'ok' && raceResult.value) {
+          r = raceResult.value;
+          if (specP) {
+            specHits++;
+            console.log(
+              `[spec] hit ${specHits}/${specHits + specMisses}` + (VERBOSE_LOGS ? `: "${q.slice(0, 40)}"` : ''),
+            );
+          }
         } else {
           if (specP) specMisses++;
-          // anaphoric follow-ups retrieve poorly alone — expand with the prior
-          // question for the search only; the prompt keeps the original wording
-          r = await rag.retrieve(retrievalQuery(q, payload.history), payload.sessionId);
+          // keep the late in-flight result cached for a possible repeat ask
+          if (!specP) specCache.set(rKey, liveP);
+          r = await rag.retrieveLexical(rQuery, payload.sessionId);
+          if (ac.signal.aborted) return;
+          if (raceResult.kind === 'timeout') {
+            console.log(`[rag] retrieve exceeded ${RETRIEVE_HARD_BUDGET_MS}ms budget, using lexical fallback`);
+          }
         }
-        retrieveMs = r.ms;
+        retrieveMs = Date.now() - retrieveStart;
         // read before the branch chain below: a settled-figure warning must not
         // be lost just because the answer came from a Q&A pair
         ragConflicts = r.conflicts;
@@ -3473,7 +3642,11 @@ function bootstrap(): void {
       // it always closes the web-pending hint with web-done — success,
       // silence, failure or cancel alike. The main answer stands on its own:
       // a failed supplement stays silent.
-      const runSupplement = async (p: Promise<WebSearchOutcome>, mainText: string): Promise<void> => {
+      const runSupplement = async (
+        p: Promise<WebSearchOutcome>,
+        mainText: string,
+        servingEndpoint?: Endpoint,
+      ): Promise<void> => {
         try {
           const w = await p;
           if (ac.signal.aborted) return;
@@ -3481,23 +3654,29 @@ function bootstrap(): void {
             console.warn(`[websearch] no hits (${w.error ?? 'empty'}) ${w.ms}ms`);
             return;
           }
+          // Supplement must go to the endpoint that actually served the main
+          // answer (routed/fallback preset + its key), not always primary.
+          const ep = servingEndpoint ?? primary;
           console.log(`[websearch] supplement: ${w.hits.length} hits ${w.ms}ms`);
           sendEv({ requestId: payload.requestId, kind: 'web', sources: webSources(w.hits) });
           const s = await chatOnce(
             {
-              baseUrl: settings.data.llm.baseUrl,
-              model: settings.data.llm.model,
-              apiKey: primary.apiKey ?? '',
+              baseUrl: ep.baseUrl,
+              model: ep.model,
+              apiKey: ep.apiKey ?? '',
             },
             supplementMessages(webQuestion, mainText, formatWebLines(w.hits)),
             { maxTokens: 400, temperature: 0.3, signal: ac.signal, thinking: toolNoThinking() },
           );
+          if (ac.signal.aborted) return;
           const text = s.text.trim();
           if (text && !isNoSupplement(text)) {
             sendEv({ requestId: payload.requestId, kind: 'web-sup', text });
           }
         } catch (e) {
-          console.warn('[websearch] supplement failed:', (e as Error).message);
+          if (!ac.signal.aborted) {
+            console.warn('[websearch] supplement failed:', (e as Error).message);
+          }
         } finally {
           sendEv({ requestId: payload.requestId, kind: 'web-done' });
         }
@@ -3507,6 +3686,9 @@ function bootstrap(): void {
         text: string;
         usage?: ChatResult['usage'];
         endpoint?: Endpoint;
+        finishReason?: string;
+        partial?: boolean;
+        warning?: string;
       }> = visionTransport
         ? visionChat(
             {
@@ -3528,38 +3710,50 @@ function bootstrap(): void {
               // hard backstop so the standard rung cannot drift into an essay;
               // translate stays an uncapped pass-through
               maxTokens: answerMaxTokens,
+              temperature: isTranslate ? undefined : (settings.data.llm.answerTemperature ?? DEFAULT_ANSWER_TEMPERATURE),
               onDelta: (text: string) => {
+                if (ac.signal.aborted) return;
                 if (ttftMs === undefined) ttftMs = Date.now() - askT0;
                 sendEv({ requestId: payload.requestId, kind: 'delta', text });
               },
-              onReasoning: (text: string) => sendEv({ requestId: payload.requestId, kind: 'reasoning', text }),
+              onReasoning: (text: string) => {
+                if (!ac.signal.aborted) sendEv({ requestId: payload.requestId, kind: 'reasoning', text });
+              },
               signal: ac.signal,
-              // a black-holed routed endpoint must not hang a live answer; only
-              // the primary alone is trusted to take as long as it needs
-              firstTokenTimeoutMs: plan.length > 1 ? 8000 : 0,
+              // a black-holed routed endpoint must not hang a live answer; with
+              // only one endpoint adapter.ts applies its own 12s default (null on loopback)
+              firstTokenTimeoutMs: plan.length > 1 ? 8000 : undefined,
               onAttemptError: (ep: Endpoint, err: Error, hadDelta: boolean) => {
                 console.warn(
                   `[llm] endpoint failed (${ep.label}, deltas=${hadDelta}): ${err.message}`,
                 );
-                llmFailures.markFailure(ep);
+                llmFailures.markFailure(ep, err);
                 if (!hadDelta && plan.length > 1) {
                   const next = plan[plan.indexOf(ep) + 1];
                   if (next) console.log(`[llm] falling back to ${next.label}`);
                 }
               },
             };
-            let r = await streamWithFallback(streamArgs);
-            // providers occasionally complete with zero content tokens; a silent
-            // empty answer is the one failure the user cannot act on — retry once
-            if (!r.text.trim() && !ac.signal.aborted) {
-              console.warn('[llm] empty completion, retrying once');
-              r = await streamWithFallback(streamArgs);
+            try {
+              return await streamWithFallback(streamArgs);
+            } catch (e) {
+              // Retry ONCE only for a genuine empty completion. Never blind-retry
+              // MAX_TOKENS_EXHAUSTED (thinking ate the budget) or partial streams.
+              if (
+                e instanceof LlmStreamError &&
+                e.code === 'EMPTY_RESPONSE' &&
+                !ac.signal.aborted
+              ) {
+                console.warn('[llm] empty completion (EMPTY_RESPONSE), retrying once');
+                return await streamWithFallback(streamArgs);
+              }
+              throw e;
             }
-            return r;
           })();
 
       work
         .then((r) => {
+          if (ac.signal.aborted) return;
           if (r.endpoint) llmFailures.markSuccess(r.endpoint);
           const u = r.usage;
           if (u) {
@@ -3568,18 +3762,9 @@ function bootstrap(): void {
             console.log(
               `[llm] done mode=${payload.mode} cache_hit=${u.prompt_cache_hit_tokens ?? '?'} cache_miss=${u.prompt_cache_miss_tokens ?? '?'} completion=${u.completion_tokens ?? '?'} reasoning_tokens=${reasoningTokens}`,
             );
-            // A cap hit mid-sentence is the one answer the reader cannot
-            // finish. The caps were raised and the directives now demand a
-            // complete last sentence (shared/answerStyle.ts); this line is how
-            // we learn whether that was enough. reasoning_tokens matters
-            // because DeepSeek counts thinking inside max_tokens.
-            if (
-              answerMaxTokens &&
-              typeof u.completion_tokens === 'number' &&
-              u.completion_tokens >= answerMaxTokens
-            ) {
+            if (r.partial || (answerMaxTokens && typeof u.completion_tokens === 'number' && u.completion_tokens >= answerMaxTokens)) {
               console.warn(
-                `[llm] TRUNCATED mode=${payload.mode} completion_tokens=${u.completion_tokens} maxTokens=${answerMaxTokens} reasoning_tokens=${reasoningTokens}`,
+                `[llm] PARTIAL/TRUNCATED mode=${payload.mode} reason=${r.finishReason ?? '?'} completion_tokens=${u.completion_tokens} maxTokens=${answerMaxTokens} reasoning_tokens=${reasoningTokens}`,
               );
             }
           }
@@ -3597,20 +3782,27 @@ function bootstrap(): void {
                 }
               : undefined,
             timings: { retrieveMs, ttftMs },
+            ...(r.finishReason ? { finishReason: r.finishReason } : {}),
+            ...(r.partial ? { partial: true } : {}),
+            ...(r.warning ? { warning: r.warning } : {}),
           });
-          if (webPromise) void runSupplement(webPromise, r.text).catch(() => undefined);
+          if (webPromise) void runSupplement(webPromise, r.text, r.endpoint).catch(() => undefined);
         })
         .catch((e: Error) => {
-          if (webPromise) sendEv({ requestId: payload.requestId, kind: 'web-done' });
           if (ac.signal.aborted) return; // user cancelled — not an error
+          if (webPromise) sendEv({ requestId: payload.requestId, kind: 'web-done' });
           console.error('[llm] request failed:', e.message);
           sendEv({ requestId: payload.requestId, kind: 'error', message: e.message });
         })
-        .finally(() => llmControllers.delete(payload.requestId));
+        .finally(() => {
+          if (llmControllers.get(payload.requestId) === ac) llmControllers.delete(payload.requestId);
+        });
     };
     ipcMain.on(IPC.llmCancel, (_e, requestId: string) => {
-      llmControllers.get(requestId)?.abort();
-      llmControllers.delete(requestId);
+      const c = llmControllers.get(requestId);
+      c?.abort();
+      if (llmControllers.get(requestId) === c) llmControllers.delete(requestId);
+      desktopDeltaCoalescer.discardRequest(requestId);
     });
 
     // P1-5: fold a finished Q&A into the rolling interview memo. Async and
@@ -3623,23 +3815,38 @@ function bootstrap(): void {
       ): Promise<string> => {
         const apiKey = settings.getLlmApiKey();
         if (!apiKey) return '';
+        const sid = p.sessionId;
+        const epoch = sid ? (sessionMemoEpoch.get(sid) ?? 0) : 0;
+        const stillCurrent = (): boolean =>
+          !sid || (sessionMemoEpoch.get(sid) ?? 0) === epoch;
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 20_000);
+        timer.unref?.();
         try {
           const r = await chatOnce(
             { baseUrl: settings.data.llm.baseUrl, model: settings.data.llm.model, apiKey },
             buildMemoUpdateMessages(p.memo ?? '', p.question ?? '', p.answer ?? ''),
-            { maxTokens: 700, temperature: 0.2, thinking: toolNoThinking() },
+            { maxTokens: 700, temperature: 0.2, thinking: toolNoThinking(), signal: ac.signal },
           );
+          // Session deleted (or superseded) while the memo LLM was running:
+          // neither return a memo nor ingest facts into the deleted index.
+          if (!stillCurrent()) return '';
           const memo = clampMemo(r.text);
-          // upgrade P3: refresh this session's claimed-fact vectors (off-path)
-          if (p.sessionId && memo) {
+          if (sid && memo && stillCurrent()) {
             void rag
-              .ingestFacts(p.sessionId, extractMemoFacts(memo))
-              .then((res) => res && console.log(`[rag] facts ingest: ${res.added}/${res.total}`));
+              .ingestFacts(sid, extractMemoFacts(memo))
+              .then((res) => {
+                if (res && stillCurrent()) {
+                  console.log(`[rag] facts ingest: ${res.added}/${res.total}`);
+                }
+              });
           }
           return memo;
         } catch (e) {
-          console.warn('[memo] update failed:', (e as Error).message);
+          if (!ac.signal.aborted) console.warn('[memo] update failed:', (e as Error).message);
           return '';
+        } finally {
+          clearTimeout(timer);
         }
       },
     );
@@ -3664,7 +3871,10 @@ function bootstrap(): void {
     ipcMain.on(
       IPC.shotAsk,
       (_e, payload: { requestId: string; question: string; background?: string; imageDataUrl?: string }) => {
-      const sendEv = (ev: LlmEvent): void => publishLlm(ev);
+      const ac = new AbortController();
+      const sendEv = (ev: LlmEvent): void => {
+        if (!ac.signal.aborted) publishLlm(ev);
+      };
       const vision = settings.getVisionConfig();
       if (!vision) {
         sendEv({
@@ -3674,7 +3884,6 @@ function bootstrap(): void {
         });
         return;
       }
-      const ac = new AbortController();
       llmControllers.set(payload.requestId, ac);
       // region mode provides a pre-cropped image; else capture the full screen
       const imgP = payload.imageDataUrl
@@ -3707,6 +3916,7 @@ function bootstrap(): void {
           );
         })
         .then((text) => {
+          if (ac.signal.aborted) return;
           sendEv({ requestId: payload.requestId, kind: 'delta', text });
           sendEv({ requestId: payload.requestId, kind: 'done', text });
         })
@@ -3715,7 +3925,9 @@ function bootstrap(): void {
           console.error('[vision] request failed:', e.message);
           sendEv({ requestId: payload.requestId, kind: 'error', message: e.message });
         })
-        .finally(() => llmControllers.delete(payload.requestId));
+        .finally(() => {
+          if (llmControllers.get(payload.requestId) === ac) llmControllers.delete(payload.requestId);
+        });
     });
 
     // ---- ASR: warm the worker at launch (PLAN §6.3) ----
@@ -3733,6 +3945,9 @@ function bootstrap(): void {
           const recent = recentSegmentLines.slice(0, -1);
           void llmCorrectLine(ev.text, recent).then((after) => {
             if (after && after !== ev.text) {
+              // The text changed: any speculative retrieval prefetched against
+              // the misheard text must not be served for the corrected question.
+              specCache.clear();
               publishAsr({ kind: 'segment-revised', id: ev.id, before: ev.text, after });
             }
           });

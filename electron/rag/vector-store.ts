@@ -88,18 +88,22 @@ export function textHash(text: string): string {
 
 // ---------- math ----------
 
-function cosine(a: Float32Array, b: Float32Array): number {
+function unitVector(v: Float32Array): Float32Array {
+  let norm = 0;
+  for (let i = 0; i < v.length; i++) norm += v[i] * v[i];
+  if (norm === 0) return new Float32Array(v.length);
+  const inv = 1 / Math.sqrt(norm);
+  const out = new Float32Array(v.length);
+  for (let i = 0; i < v.length; i++) out[i] = v[i] * inv;
+  return out;
+}
+
+/** Dot product of two already-unit-length vectors (equals cosine similarity). */
+function unitDot(a: Float32Array, b: Float32Array): number {
   let dot = 0;
-  let na = 0;
-  let nb = 0;
   const n = Math.min(a.length, b.length);
-  for (let i = 0; i < n; i++) {
-    dot += a[i] * b[i];
-    na += a[i] * a[i];
-    nb += b[i] * b[i];
-  }
-  if (na === 0 || nb === 0) return 0;
-  return dot / Math.sqrt(na * nb);
+  for (let i = 0; i < n; i++) dot += a[i] * b[i];
+  return dot;
 }
 
 // ---------- persistence format ----------
@@ -210,6 +214,8 @@ export class DeferredWriter {
 export class VectorStore {
   private records: RagRecord[] = [];
   private vectors = new Map<number, Float32Array>();
+  /** normalized copies for dot-product search; `vectors` stays raw for disk roundtrip */
+  private unitVectors = new Map<number, Float32Array>();
   private nextId = 1;
   /** bumped on every mutation so derived indexes (e.g. lexical) can invalidate */
   private rev = 0;
@@ -281,6 +287,7 @@ export class VectorStore {
     this.records = this.records.filter((r) => {
       if (pred(r)) {
         this.vectors.delete(r.id);
+        this.unitVectors.delete(r.id);
         removed++;
         return false;
       }
@@ -298,6 +305,9 @@ export class VectorStore {
     const minScore = opts.minScore ?? 0.2;
     const sources = opts.sources ? new Set(opts.sources) : undefined;
     const exclude = opts.excludeSources ? new Set(opts.excludeSources) : undefined;
+    const uq = unitVector(query);
+    // Bounded top-K insertion: keeps at most `topK` hits instead of sorting
+    // every record that cleared the recall floor on every keystroke.
     const hits: RagHit[] = [];
     for (const r of this.records) {
       if (sources && !sources.has(r.source)) continue;
@@ -309,11 +319,24 @@ export class VectorStore {
       }
       const v = this.vectors.get(r.id);
       if (!v) continue;
-      const score = cosine(query, v);
-      if (score >= minScore) hits.push({ record: r, score });
+      let uv = this.unitVectors.get(r.id);
+      if (!uv) {
+        uv = unitVector(v);
+        this.unitVectors.set(r.id, uv);
+      }
+      const score = unitDot(uq, uv);
+      if (score < minScore) continue;
+      // insertion sort position among current best hits
+      let idx = hits.length;
+      while (idx > 0 && (hits[idx - 1].score < score || (hits[idx - 1].score === score && hits[idx - 1].record.id > r.id))) {
+        idx--;
+      }
+      if (idx < topK) {
+        hits.splice(idx, 0, { record: r, score });
+        if (hits.length > topK) hits.pop();
+      }
     }
-    hits.sort((a, b) => b.score - a.score || a.record.id - b.record.id);
-    return hits.slice(0, topK);
+    return hits;
   }
 
   /** exact lookup by id (UI inspection / tests) */
@@ -337,6 +360,7 @@ export class VectorStore {
     const { records, vectors } = parseIndex(file);
     store.records = records;
     store.vectors = vectors;
+    store.unitVectors = new Map<number, Float32Array>();
     store.nextId = Math.max(1, file.nextId ?? records.length + 1);
     return store;
   }

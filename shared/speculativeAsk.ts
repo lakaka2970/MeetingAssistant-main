@@ -41,6 +41,19 @@ export const SPEC_REPLACE_WINDOW_MS = 1100;
  */
 export const SPEC_MAX_RETRACTS = 2;
 
+/**
+ * Debounce collapse windows. A line the heuristic ALREADY calls a complete ask
+ * does not need the full 1100 ms VAD-fragment window — 650 ms still absorbs a
+ * quick connector tail without adding a full extra second of silence. Ambiguous
+ * lines keep the 1100 ms window (and the model gate running inside it).
+ */
+export const DEBOUNCE_ANSWER_WINDOW_MS = 650;
+export const DEBOUNCE_DEFAULT_WINDOW_MS = 1100;
+
+export function debounceWindowFor(gate: Verdict | undefined): number {
+  return gate === 'answer' ? DEBOUNCE_ANSWER_WINDOW_MS : DEBOUNCE_DEFAULT_WINDOW_MS;
+}
+
 /** a segment the ASR closed; see shared/protocol SegmentCloseReason */
 export type SegmentReason = SegmentCloseReason;
 

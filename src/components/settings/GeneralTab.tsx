@@ -2,6 +2,7 @@ import type { FontScale, ThemeMode, UpdaterView, UiLang } from '../../../shared/
 import { PANEL_ALPHA_MAX, PANEL_ALPHA_MIN } from '../../../shared/protocol';
 import type { SettingsDraft } from './useSettingsDraft';
 
+import { SafeSelect } from '../SafeSelect';
 /** everything that is not a model: appearance, hotkeys, audio, companion, help */
 const WHY_FALLBACK = {
   portable: 'whyPortable',
@@ -48,26 +49,26 @@ export function GeneralTab({
     <>
       <div className="settings-row">
         <label>{t.settings.uiLang}</label>
-        <select value={d.uiLang} onChange={(e) => d.setUiLang(e.target.value as UiLang)}>
+        <SafeSelect value={d.uiLang} onChange={(e) => d.setUiLang(e.target.value as UiLang)}>
           <option value="zh">中文</option>
           <option value="en">English</option>
-        </select>
+        </SafeSelect>
       </div>
       <div className="settings-row">
         <label>{t.settings.theme}</label>
-        <select value={d.theme} onChange={(e) => d.setTheme(e.target.value as ThemeMode)}>
+        <SafeSelect value={d.theme} onChange={(e) => d.setTheme(e.target.value as ThemeMode)}>
           <option value="dark">{t.settings.themeDark}</option>
           <option value="light">{t.settings.themeLight}</option>
           <option value="system">{t.settings.themeSystem}</option>
-        </select>
+        </SafeSelect>
       </div>
       <div className="settings-row">
         <label>{t.settings.fontScaleLabel}</label>
-        <select value={d.fontScale} onChange={(e) => d.setFontScale(e.target.value as FontScale)}>
+        <SafeSelect value={d.fontScale} onChange={(e) => d.setFontScale(e.target.value as FontScale)}>
           <option value="small">{t.settings.fontSmall}</option>
           <option value="medium">{t.settings.fontMedium}</option>
           <option value="large">{t.settings.fontLarge}</option>
-        </select>
+        </SafeSelect>
       </div>
 
       {overlayAlpha && (
@@ -89,13 +90,13 @@ export function GeneralTab({
       )}
       <div className="settings-row">
         <label>{t.settings.autoLaunch}</label>
-        <select
+        <SafeSelect
           value={d.autoLaunch ? 'on' : 'off'}
           onChange={(e) => d.setAutoLaunch(e.target.value === 'on')}
         >
           <option value="off">{t.settings.autoLaunchOff}</option>
           <option value="on">{t.settings.autoLaunchOn}</option>
-        </select>
+        </SafeSelect>
         <span className="settings-inline-hint">{t.settings.autoLaunchHint}</span>
       </div>
 
@@ -116,6 +117,25 @@ export function GeneralTab({
         <input
           value={d.hotkeyAnswer}
           onChange={(e) => d.setHotkeyAnswer(e.target.value)}
+          spellCheck={false}
+        />
+      </div>
+      <div className="settings-row">
+        <label>
+          <input
+            type="checkbox"
+            checked={d.passThroughInStealth}
+            onChange={(e) => d.setPassThroughInStealth(e.target.checked)}
+          />{' '}
+          {t.settings.passThroughInStealth}
+        </label>
+        <span className="settings-inline-hint">{t.settings.passThroughHint}</span>
+      </div>
+      <div className="settings-row">
+        <label>{t.settings.hotkeyInteract}</label>
+        <input
+          value={d.hotkeyInteract}
+          onChange={(e) => d.setHotkeyInteract(e.target.value)}
           spellCheck={false}
         />
       </div>
@@ -182,7 +202,7 @@ export function GeneralTab({
       {window.mc.platform === 'linux' && (
         <div className="settings-row">
           <label>{t.settings.displayBackendLabel}</label>
-          <select
+          <SafeSelect
             value={d.displayBackend}
             onChange={(e) =>
               d.setDisplayBackend(e.target.value as 'auto' | 'wayland' | 'x11')
@@ -191,7 +211,7 @@ export function GeneralTab({
             <option value="x11">{t.settings.displayBackendX11}</option>
             <option value="wayland">{t.settings.displayBackendWayland}</option>
             <option value="auto">{t.settings.displayBackendAuto}</option>
-          </select>
+          </SafeSelect>
           <span className="settings-inline-hint">
             {t.settings.displayBackendHint}（{t.settings.displayBackendRestart}）
           </span>
@@ -202,7 +222,7 @@ export function GeneralTab({
       {d.systemLoopback.available && (
         <div className="settings-row">
           <label>{t.settings.captureBackendLabel}</label>
-          <select
+          <SafeSelect
             value={d.captureBackend}
             onChange={(e) => d.setCaptureBackend(e.target.value as 'webaudio' | 'native')}
           >
@@ -212,7 +232,7 @@ export function GeneralTab({
                 ? t.settings.capturePipewire
                 : t.settings.captureNative}
             </option>
-          </select>
+          </SafeSelect>
           <span className="settings-inline-hint">
             {d.systemLoopback.kind === 'pipewire'
               ? t.settings.capturePipewireHint
@@ -225,29 +245,29 @@ export function GeneralTab({
       {d.systemLoopback.kind === 'pipewire' && d.captureBackend === 'native' ? (
         <div className="settings-row">
           <label>{t.settings.themDeviceLinux}</label>
-          <select value={d.themDeviceId} onChange={(e) => d.setThemDeviceId(e.target.value)}>
+          <SafeSelect value={d.themDeviceId} onChange={(e) => d.setThemDeviceId(e.target.value)}>
             <option value="">{t.settings.themSinkDefault}</option>
             {d.loopbackSinks.map((sink) => (
               <option key={sink.deviceId} value={sink.deviceId}>
                 {sink.label || sink.deviceId}
               </option>
             ))}
-          </select>
+          </SafeSelect>
           <span className="settings-inline-hint">{t.settings.linuxAudioHint}</span>
         </div>
       ) : (
         <div className="settings-row">
           <label>{t.settings.themDevice}</label>
-          <select value={d.themDeviceId} onChange={(e) => d.setThemDeviceId(e.target.value)}>
+          <SafeSelect value={d.themDeviceId} onChange={(e) => d.setThemDeviceId(e.target.value)}>
             {deviceOptions}
-          </select>
+          </SafeSelect>
         </div>
       )}
       <div className="settings-row">
         <label>{t.settings.micDevice}</label>
-        <select value={d.micDeviceId} onChange={(e) => d.setMicDeviceId(e.target.value)}>
+        <SafeSelect value={d.micDeviceId} onChange={(e) => d.setMicDeviceId(e.target.value)}>
           {deviceOptions}
-        </select>
+        </SafeSelect>
         <span className="settings-inline-hint">{t.settings.deviceNote}</span>
       </div>
 

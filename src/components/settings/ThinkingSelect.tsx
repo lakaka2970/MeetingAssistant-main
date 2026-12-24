@@ -2,6 +2,7 @@ import type { ThinkingLevel } from '../../../shared/thinking';
 import { useT } from '../../i18n';
 import type { ThinkingBinding } from './types';
 
+import { SafeSelect } from '../SafeSelect';
 /**
  * One 思考强度 selector. Rendered only when the model behind `binding.cap`
  * declares a thinking mode; the 跟随默认 option sends no thinking parameter
@@ -22,7 +23,7 @@ export function ThinkingSelect({ label, binding }: { label: string; binding: Thi
   return (
     <div className="settings-row">
       <label>{label}</label>
-      <select
+      <SafeSelect
         value={binding.value}
         onChange={(e) => binding.set(e.target.value as ThinkingLevel | '')}
       >
@@ -32,7 +33,7 @@ export function ThinkingSelect({ label, binding }: { label: string; binding: Thi
             {levelText(l)}
           </option>
         ))}
-      </select>
+      </SafeSelect>
       <span className="settings-inline-hint">{t.settings.thinkingHint}</span>
     </div>
   );

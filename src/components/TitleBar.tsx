@@ -5,7 +5,8 @@ import { PanelAlphaPopover } from './PanelAlphaPopover';
 import type { AnswerExpertise, AnswerRichness } from '../../shared/answerStyle';
 import type { AnswerPersona } from '../../shared/personas';
 
-type IconName = 'bolt' | 'eye' | 'mic' | 'shield' | 'book' | 'gear' | 'dots';
+import { SafeSelect } from './SafeSelect';
+type IconName = 'bolt' | 'eye' | 'mic' | 'shield' | 'book' | 'gear' | 'dots' | 'cursor';
 
 /**
  * Crisp stroke SVG icons instead of emoji. On Windows emoji fallback rendered
@@ -40,6 +41,7 @@ function Icon({ name }: { name: IconName }) {
         </>
       )}
       {name === 'shield' && <path d="M12 3l7.5 3v5.5c0 4.5-3.2 7.8-7.5 9.5-4.3-1.7-7.5-5-7.5-9.5V6L12 3z" />}
+      {name === 'cursor' && <path d="M5 3l14 8-6 2-4 6L5 3z" />}
       {name === 'book' && (
         <>
           <path d="M4 19.5A2.5 2.5 0 016.5 17H20V4H6.5A2.5 2.5 0 004 6.5v13z" />
@@ -83,6 +85,9 @@ export function TitleBar({
   visionOn,
   answerLangEn,
   stealth,
+  contentProtected,
+  passThrough,
+  onTogglePassThrough,
   showHud,
   dual,
   phonesOnline,
@@ -123,6 +128,11 @@ export function TitleBar({
   visionOn: boolean;
   answerLangEn: boolean;
   stealth: boolean;
+  /** effective content protection (stealth OR capturing) */
+  contentProtected: boolean;
+  /** whether mouse currently passes through to underlying windows */
+  passThrough: boolean;
+  onTogglePassThrough: () => void;
   showHud: boolean;
   dual: boolean;
   phonesOnline: number;
@@ -226,7 +236,7 @@ export function TitleBar({
           {capturing ? t.titlebar.stop : t.titlebar.start}
         </button>
         {captureKind === 'input' && mics.length > 0 && (
-          <select
+          <SafeSelect
             className="mic-select"
             value={themDeviceId}
             onChange={(e) => onSelectThem(e.target.value)}
@@ -238,7 +248,7 @@ export function TitleBar({
                 {(m.label || t.titlebar.themDeviceDefault).slice(0, 14)}
               </option>
             ))}
-          </select>
+          </SafeSelect>
         )}
         {/* 单屏 / 双屏 — the one control that changes what the whole app is
             for, so it lives in the bar rather than in 设置. The trailing
@@ -265,7 +275,7 @@ export function TitleBar({
         </button>
         {icon(<Icon name="mic" />, t.titlebar.micTitle, onToggleMic, false, micActive)}
         {micActive && mics.length > 0 && (
-          <select
+          <SafeSelect
             className="mic-select"
             value={micDeviceId}
             onChange={(e) => onSelectMic(e.target.value)}
@@ -277,7 +287,7 @@ export function TitleBar({
                 {(m.label || t.titlebar.micDefault).slice(0, 10)}
               </option>
             ))}
-          </select>
+          </SafeSelect>
         )}
         {icon(
           <Icon name="shield" />,
@@ -288,6 +298,21 @@ export function TitleBar({
               : t.titlebar.stealthTitle,
           onToggleStealth,
           stealth,
+        )}
+        {contentProtected && (
+          <button
+            type="button"
+            className={'btn btn-icon' + (passThrough ? ' btn-on' : '')}
+            title={
+              passThrough
+                ? t.titlebar.passThroughActiveTitle
+                : t.titlebar.passThroughInteractTitle
+            }
+            aria-label={t.titlebar.passThroughActiveTitle}
+            onClick={onTogglePassThrough}
+          >
+            <Icon name="cursor" />
+          </button>
         )}
 
         {/* 🎚 回答风格 — mid-meeting knobs for length / register / persona */}

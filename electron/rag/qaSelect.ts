@@ -8,7 +8,13 @@
  * cosine and a lexical bigram score over the question text — that must be
  * combined and ranked deterministically.
  */
-import { parseQaRecord, questionSimilarity } from '../../shared/qaPairs';
+import {
+  parseQaRecord,
+  profileSimilarity,
+  questionLexicalProfile,
+  questionSimilarity,
+  type QuestionLexicalProfile,
+} from '../../shared/qaPairs';
 
 /**
  * bge-m3 settles around ≥0.55 for "the same question asked differently" and
@@ -75,6 +81,52 @@ export function qaViewOf(hit: QaSearchHit, query: string): QaHitView | null {
     score: Number(hit.score.toFixed(4)),
     exact: lexical >= QA_DIRECT_MIN_LEXICAL,
   };
+}
+
+/**
+ * Lexical-only QA candidates that clear the literal-question bar (`view.exact`).
+ * Score is kept at 0 — never a lexical/BM25 number masquerading as cosine — so
+ * downstream `selectQaHits` lets them through via `view.exact` and ranks them
+ * by `questionSimilarity`. Used in cold start, embedder failure, and merged
+ * alongside dense QA hits on the hot path.
+ */
+const lexicalProfileCache = new WeakMap<
+  QaCandidate,
+  { profile: QuestionLexicalProfile; question: string; answer: string }
+>();
+
+function lexicalEntryOf(record: QaCandidate): {
+  profile: QuestionLexicalProfile;
+  question: string;
+  answer: string;
+} {
+  const hit = lexicalProfileCache.get(record);
+  if (hit) return hit;
+  const md = record.metadata;
+  const storedQ = typeof md?.question === 'string' ? md.question.trim() : '';
+  const storedA = typeof md?.answer === 'string' ? md.answer.trim() : '';
+  const parsed = storedQ && storedA ? null : parseQaRecord(record.text);
+  const question = storedQ || (parsed?.question ?? '');
+  const answer = storedA || (parsed?.answer ?? '');
+  const entry = { profile: questionLexicalProfile(question), question, answer };
+  lexicalProfileCache.set(record, entry);
+  return entry;
+}
+
+export function findLexicalQaCandidates(
+  query: string,
+  records: QaCandidate[],
+): QaSearchHit[] {
+  const qp = questionLexicalProfile(query);
+  const out: QaSearchHit[] = [];
+  for (const record of records) {
+    const e = lexicalEntryOf(record);
+    if (!e.question || !e.answer || e.question === e.answer) continue;
+    if (profileSimilarity(qp, e.profile) >= QA_DIRECT_MIN_LEXICAL) {
+      out.push({ record, score: 0 });
+    }
+  }
+  return out;
 }
 
 /**

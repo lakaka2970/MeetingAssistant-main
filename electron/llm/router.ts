@@ -17,6 +17,7 @@
  */
 import { chatStream, type ChatMessage } from './adapter';
 import type { ChatUsage } from './adapter';
+import { describeError } from '../providerErrors';
 import { findPresetById } from '../../shared/providerCatalog';
 import { resolveThinkingOption } from '../../shared/thinking';
 import type { ThinkingCapability, ThinkingLevel } from '../../shared/thinking';
@@ -168,10 +169,38 @@ export class FailureBook {
   constructor(
     private readonly cooldownMs: number = 60_000,
     private readonly now: () => number = Date.now,
+    private readonly authCooldownMs: number = 600_000,
+    private readonly maxRetryAfterMs: number = 120_000,
   ) {}
 
-  markFailure(ep: Endpoint): void {
-    this.failedUntil.set(endpointKey(ep), this.now() + this.cooldownMs);
+  /**
+   * Record a failure. Without `err` keeps the default cooldown (legacy callers).
+   * With `err`, classify: auth/balance/model errors cool much longer; HTTP 429
+   * honors Retry-After (clamped to maxRetryAfterMs so a 1-hour header cannot
+   * blacklist an endpoint for the rest of the meeting); prompt-specific HTTP
+   * 400 does not cool the endpoint at all (DSH retryableCodes principle).
+   */
+  markFailure(ep: Endpoint, err?: unknown): void {
+    let ms = this.cooldownMs;
+    if (err !== undefined) {
+      const facts = describeError(err);
+      const ra =
+        (err as { retryAfterMs?: number } | null)?.retryAfterMs ??
+        retryAfterFromText(facts.text);
+      if (facts.status === 400) return;
+      if (
+        facts.status === 401 ||
+        facts.status === 402 ||
+        facts.status === 403 ||
+        facts.status === 404 ||
+        /invalid[_\s-]?(?:api[_\s-]?)?key|authentication failed|unauthorized|forbidden/i.test(facts.text)
+      ) {
+        ms = this.authCooldownMs;
+      } else if (ra !== undefined) {
+        ms = Math.min(Math.max(ra, 500), this.maxRetryAfterMs);
+      }
+    }
+    this.failedUntil.set(endpointKey(ep), this.now() + ms);
   }
 
   markSuccess(ep: Endpoint): void {
@@ -193,6 +222,16 @@ export class FailureBook {
   }
 }
 
+/** Recover a Retry-After hint embedded in an error body/message (seconds). */
+export function retryAfterFromText(text: string): number | undefined {
+  const m =
+    /retry[-_ ]?after["'\s:=]+(\d+(?:\.\d+)?)/i.exec(text) ??
+    /(?:try again|retry)\s+in\s+(\d+(?:\.\d+)?)\s*s(?:ec(?:ond)?s?)?/i.exec(text);
+  if (!m) return undefined;
+  const sec = Number(m[1]);
+  return Number.isFinite(sec) && sec >= 0 ? sec * 1000 : undefined;
+}
+
 // ---------- failover streaming ----------
 
 /** structural re-export so callers stay decoupled from the adapter import */
@@ -205,6 +244,17 @@ export interface FailoverResult {
   endpoint: Endpoint;
   /** how many endpoints were tried before success (1 = first try) */
   attempts: number;
+  finishReason?: string;
+  partial?: boolean;
+  warning?: string;
+}
+
+export interface FailoverAttemptResult {
+  text: string;
+  usage?: ChatUsage;
+  finishReason?: string;
+  partial?: boolean;
+  warning?: string;
 }
 
 export interface FailoverAttempt {
@@ -216,7 +266,7 @@ export interface FailoverAttempt {
     endpoint: Endpoint,
     signal: AbortSignal,
     onDelta: (text: string) => void,
-  ): Promise<{ text: string; usage?: ChatUsage }>;
+  ): Promise<FailoverAttemptResult>;
 }
 
 /**
@@ -238,6 +288,10 @@ export async function streamWithFallback(args: {
   firstTokenTimeoutMs?: number;
   /** hard output backstop forwarded to every attempt (richness ladder) */
   maxTokens?: number;
+  /** sampling temperature forwarded to every attempt */
+  temperature?: number;
+  /** max ms between model tokens before partial/cancel (forwarded to chatStream) */
+  idleTimeoutMs?: number | null;
   attempt?: FailoverAttempt;
   onAttemptError?(ep: Endpoint, err: Error, hadDelta: boolean): void;
 }): Promise<FailoverResult> {
@@ -280,13 +334,29 @@ export async function streamWithFallback(args: {
                 thinking: ep.thinking,
                 level: ep.thinkingLevel,
               });
-              if (th) return { thinking: th, ...(args.maxTokens ? { maxTokens: args.maxTokens } : {}) };
-              return args.maxTokens ? { maxTokens: args.maxTokens } : undefined;
+              const base = {
+                ...(th ? { thinking: th } : {}),
+                ...(args.maxTokens ? { maxTokens: args.maxTokens } : {}),
+                ...(args.temperature !== undefined ? { temperature: args.temperature } : {}),
+                ...(args.firstTokenTimeoutMs && args.firstTokenTimeoutMs > 0
+                  ? { firstTokenTimeoutMs: args.firstTokenTimeoutMs }
+                  : {}),
+                ...(args.idleTimeoutMs !== undefined ? { idleTimeoutMs: args.idleTimeoutMs } : {}),
+              };
+              return Object.keys(base).length ? base : undefined;
             })(),
           ));
       const r = await attempt(ep, link.signal, trackDelta);
       if (args.signal?.aborted) throw abortError();
-      return { text: r.text, usage: r.usage, endpoint: ep, attempts: i + 1 };
+      return {
+        text: r.text,
+        usage: r.usage,
+        endpoint: ep,
+        attempts: i + 1,
+        ...(r.finishReason ? { finishReason: r.finishReason } : {}),
+        ...(r.partial ? { partial: true } : {}),
+        ...(r.warning ? { warning: r.warning } : {}),
+      };
     } catch (err) {
       const e = err as Error;
       if (args.signal?.aborted) throw abortError();

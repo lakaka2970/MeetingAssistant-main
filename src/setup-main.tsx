@@ -7,6 +7,9 @@ import { createRoot } from 'react-dom/client';
 import { OnboardingApp } from './onboarding/OnboardingApp';
 import './onboarding/setup.css';
 
+import { installProtectedDomGuards } from './protectedDom';
+
+installProtectedDomGuards();
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <OnboardingApp />

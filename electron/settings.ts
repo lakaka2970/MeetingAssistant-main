@@ -20,7 +20,14 @@ import type {
   SettingsPatch,
   UiLang,
 } from '../shared/protocol';
-import { DEFAULT_EXPERTISE, DEFAULT_RICHNESS, isExpertise, isRichness } from '../shared/answerStyle';
+import {
+  DEFAULT_ANSWER_TEMPERATURE,
+  DEFAULT_EXPERTISE,
+  DEFAULT_RICHNESS,
+  isExpertise,
+  isRichness,
+  sanitizeAnswerTemperature,
+} from '../shared/answerStyle';
 import { PROMPT_OVERRIDE_MAX_CHARS, clampText, resolveActivePersona, sanitizePersonas } from '../shared/personas';
 import {
   COMPANION_CONTROL_GRANTS,
@@ -90,6 +97,7 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       thinking: 'off',
       answerRichness: DEFAULT_RICHNESS,
       answerExpertise: DEFAULT_EXPERTISE,
+      answerTemperature: DEFAULT_ANSWER_TEMPERATURE,
       // Speculative answering (shared/speculativeAsk.ts): answer the moment a
       // line closes instead of waiting out the 1100 ms collapse window, and
       // retract if the next line turns out to continue it. Measured, the wait
@@ -142,6 +150,8 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       hotkeyToggle: hotkeys.toggle,
       hotkeyShot: hotkeys.shot,
       hotkeyAnswer: hotkeys.answer,
+      hotkeyInteract: hotkeys.interact,
+      passThroughInStealth: true,
       railSplit: RAIL_SPLIT_DEFAULT,
       // ⑧ 1 = each theme's own backdrop alpha, so the new slider ships
       // untouched-looking and only fades the panel once the user drags it
@@ -350,6 +360,7 @@ export function mergeSettingsWithDefaults(
       ...llm,
       answerRichness: isRichness(richness) ? richness : defaults.llm.answerRichness,
       answerExpertise: isExpertise(expertise) ? expertise : defaults.llm.answerExpertise,
+      answerTemperature: sanitizeAnswerTemperature(raw.llm?.answerTemperature),
       asyncCorrection: raw.llm?.asyncCorrection ?? defaults.llm.asyncCorrection,
       personas: personas === undefined ? llm.personas : sanitizePersonas(personas),
       routing: {
@@ -634,6 +645,7 @@ export class SettingsStore {
           : DEFAULT_EXPERTISE;
       }
       Object.assign(this.data.llm, stripUndefined(rest));
+      this.data.llm.answerTemperature = sanitizeAnswerTemperature(this.data.llm.answerTemperature);
       // A saved toggle IS the user's answer — stamp the one-shot marker so a
       // later default change can never overwrite it.
       if (patch.llm.speculativeAsk !== undefined) this.data.llm.speculativeAskMigrated = true;
@@ -843,6 +855,7 @@ export class SettingsStore {
         thinkingByPreset: d.llm.thinkingByPreset ?? {},
         answerRichness: d.llm.answerRichness ?? DEFAULT_RICHNESS,
         answerExpertise: d.llm.answerExpertise ?? DEFAULT_EXPERTISE,
+        answerTemperature: d.llm.answerTemperature ?? DEFAULT_ANSWER_TEMPERATURE,
         speculativeAsk: !!d.llm.speculativeAsk,
         asyncCorrection: d.llm.asyncCorrection !== false,
         personas: d.llm.personas ?? [],
@@ -915,6 +928,8 @@ export class SettingsStore {
         // optional on disk (files written before the dual-screen answer key
         // existed) but always a string on the wire
         hotkeyAnswer: d.ui.hotkeyAnswer ?? defaultHotkeysForPlatform(process.platform).answer,
+        hotkeyInteract: d.ui.hotkeyInteract ?? defaultHotkeysForPlatform(process.platform).interact,
+        passThroughInStealth: d.ui.passThroughInStealth !== false,
         // clamped here so a hand-edited settings.json cannot produce a rail
         // that swallows the answer column
         railSplit: clampRailSplit(d.ui.railSplit),

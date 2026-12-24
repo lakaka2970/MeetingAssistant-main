@@ -2,6 +2,7 @@ import { LOCAL_REALTIME_MODELS } from '../../../shared/providerCatalog';
 import type { AsrLanguage } from '../../../shared/protocol';
 import { type AsrBackend, type SettingsDraft } from './useSettingsDraft';
 
+import { SafeSelect } from '../SafeSelect';
 /** everything about turning speech into text: backend, its models/keys, language */
 export function AsrTab({ d }: { d: SettingsDraft }) {
   const t = d.t;
@@ -15,7 +16,7 @@ export function AsrTab({ d }: { d: SettingsDraft }) {
       )}
       <div className="settings-row">
         <label>{t.settings.asrBackend}</label>
-        <select
+        <SafeSelect
           value={d.asrBackend}
           onChange={(e) => d.setAsrBackend(e.target.value as AsrBackend)}
         >
@@ -27,42 +28,42 @@ export function AsrTab({ d }: { d: SettingsDraft }) {
             <option value="cloud-realtime">{t.settings.asrCloudRealtime}</option>
             <option value="cloud">{t.settings.asrCloudSeg}</option>
           </optgroup>
-        </select>
+        </SafeSelect>
       </div>
       {d.asrBackend === 'local-realtime' && (
         <div className="settings-row">
           <label>{t.settings.localRtModel}</label>
-          <select value={d.rtLocalModel} onChange={(e) => d.setRtLocalModel(e.target.value)}>
+          <SafeSelect value={d.rtLocalModel} onChange={(e) => d.setRtLocalModel(e.target.value)}>
             {LOCAL_REALTIME_MODELS.map((m) => (
               <option key={m.value} value={m.value}>
                 {t.uiLang === 'zh' ? m.nameZh : m.nameEn}
               </option>
             ))}
-          </select>
+          </SafeSelect>
         </div>
       )}
       {d.asrBackend === 'local' && (
         <>
           <div className="settings-row">
             <label>{t.settings.strategyLabel}</label>
-            <select
+            <SafeSelect
               value={d.strategy}
               onChange={(e) => d.setStrategy(e.target.value as typeof d.strategy)}
             >
               <option value="accuracy">{t.settings.strategyAccuracy}</option>
               <option value="balanced">{t.settings.strategyBalanced}</option>
               <option value="latency">{t.settings.strategyLatency}</option>
-            </select>
+            </SafeSelect>
           </div>
           <div className="settings-row">
             <label>{t.settings.moonshineLabel}</label>
-            <select
+            <SafeSelect
               value={d.moonshine ? 'on' : 'off'}
               onChange={(e) => d.setMoonshine(e.target.value === 'on')}
             >
               <option value="off">{t.settings.autoLaunchOff}</option>
               <option value="on">{t.settings.autoLaunchOn}</option>
-            </select>
+            </SafeSelect>
             <span className="settings-inline-hint">{t.settings.moonshineHint}</span>
           </div>
         </>
@@ -71,24 +72,24 @@ export function AsrTab({ d }: { d: SettingsDraft }) {
         <>
           <div className="settings-row">
             <label>{t.settings.streamModeLabel}</label>
-            <select
+            <SafeSelect
               value={d.streamMode}
               onChange={(e) => d.setStreamMode(e.target.value as typeof d.streamMode)}
             >
               <option value="per-utterance">{t.settings.streamModePerUtterance}</option>
               <option value="persistent">{t.settings.streamModePersistent}</option>
-            </select>
+            </SafeSelect>
             <span className="settings-inline-hint">{t.settings.streamModeHint}</span>
           </div>
           <div className="settings-row">
             <label>{t.settings.glossaryLabel}</label>
-            <select
+            <SafeSelect
               value={d.glossaryOn ? 'on' : 'off'}
               onChange={(e) => d.setGlossaryOn(e.target.value === 'on')}
             >
               <option value="on">{t.settings.autoLaunchOn}</option>
               <option value="off">{t.settings.autoLaunchOff}</option>
-            </select>
+            </SafeSelect>
             <span className="settings-inline-hint">{t.settings.glossaryHint}</span>
           </div>
           {d.glossaryOn && (
@@ -133,14 +134,14 @@ export function AsrTab({ d }: { d: SettingsDraft }) {
           local-only conditional above and live together on this tab. */}
       <div className="settings-row">
         <label>{t.settings.localCorrectionLabel}</label>
-        <select
+        <SafeSelect
           value={d.localCorrection}
           onChange={(e) => d.setLocalCorrection(e.target.value as typeof d.localCorrection)}
         >
           <option value="off">{t.settings.localCorrectionOff}</option>
           <option value="dry-run">{t.settings.localCorrectionDryRun}</option>
           <option value="on">{t.settings.localCorrectionOn}</option>
-        </select>
+        </SafeSelect>
         <span className="settings-inline-hint">{t.settings.localCorrectionHint}</span>
       </div>
       <div className="settings-row">
@@ -157,11 +158,11 @@ export function AsrTab({ d }: { d: SettingsDraft }) {
 
       <div className="settings-row">
         <label>{t.settings.asrLanguage}</label>
-        <select value={d.language} onChange={(e) => d.setLanguage(e.target.value as AsrLanguage)}>
+        <SafeSelect value={d.language} onChange={(e) => d.setLanguage(e.target.value as AsrLanguage)}>
           <option value="auto">{t.settings.asrLangAuto}</option>
           <option value="chinese">{t.settings.asrLangZh}</option>
           <option value="english">{t.settings.asrLangEn}</option>
-        </select>
+        </SafeSelect>
       </div>
 
       <details className="settings-advanced">

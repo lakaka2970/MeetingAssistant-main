@@ -58,6 +58,10 @@ const zh = {
     micDeviceTitle: '麦克风设备',
     micDefault: '默认麦',
     stealth: (on: boolean) => `隐身${on ? '开' : '关'}`,
+    passThroughActiveTitle:
+      '鼠标穿透中：点击与悬停都会落到下层窗口，外部看不到光标变化。按“鼠标穿透/可操作”快捷键或从托盘菜单切为可操作',
+    passThroughInteractTitle:
+      '临时可操作模式：可直接点击与输入；鼠标点回其他窗口会自动恢复穿透（也可再按一次快捷键）',
     stealthTitle: '隐身：窗口对录屏/共享/截图不可见',
     stealthMacTitle: '采集保护：macOS 新版 ScreenCaptureKit 仍可能捕获窗口，不能保证完全隐身',
     // setContentProtection is implemented for Windows and macOS only, so on
@@ -199,7 +203,10 @@ const zh = {
     /** web-search fallback sources */
     webBadge: '🌐 网络来源',
     webSupHeading: '联网补充',
-    webSearching: '联网检索中，稍后附上补充…',
+    webSearching: '联网检索中；上方主答尚未经网页核实，补充稍后附上…',
+    partialNotice: '回答未完整结束，请核对结尾',
+    cancelledNotice: '已停止生成',
+    partialTag: '未完',
     resume: '简历',
     resumeSetTitle: (name: string, chars: number) =>
       `简历：${name}（${chars}字）点击更换（.md/.txt/.docx/.pdf/.pptx）`,
@@ -842,6 +849,10 @@ const zh = {
     deviceNote: '设备列表在打开设置时刷新；插拔麦克风后重新打开设置即可看到新设备。',
     hotkeyShot: '截屏问答快捷键（整屏抓取：题库 → AI → 联网兜底；需要先框选请用 📷 按钮）',
     hotkeyAnswer: '回答快捷键（回答对方最新一句）',
+    passThroughInStealth: '隐身时鼠标穿透（推荐）',
+    passThroughHint:
+      '开启防采集时，鼠标点击与悬停直接穿过本窗口落到下层软件：外部看不到光标变形、悬停高亮或黑块，下拉框与提示也已改为窗口内自绘（不会漏出）。需要点击本窗口时按下方交互热键，鼠标点回其他窗口后会自动恢复穿透。',
+    hotkeyInteract: '鼠标穿透 / 可操作切换快捷键',
     examSection: '做题模式',
     examHint: '在线笔试小窗。以下快捷键在其他程序上方也能按。',
     hotkeyExamOpen: '呼出做题小窗',
@@ -918,6 +929,10 @@ const en: Dict = {
     micDeviceTitle: 'Microphone device',
     micDefault: 'Default mic',
     stealth: (on: boolean) => `Stealth:${on ? 'On' : 'Off'}`,
+    passThroughActiveTitle:
+      'Click-through active: clicks and hovers go to the window underneath so the cursor never changes shape on a shared screen. Use the interact hotkey or tray menu to interact.',
+    passThroughInteractTitle:
+      'Temporary interactive mode: click and type directly. Clicking another app restores click-through automatically (or press the hotkey again).',
     stealthTitle: 'Stealth: window is invisible to recording/sharing/screenshots',
     stealthMacTitle:
       'Capture protection: recent macOS ScreenCaptureKit versions may still capture this window; full stealth is not guaranteed',
@@ -1060,7 +1075,10 @@ const en: Dict = {
     /** web-search fallback sources */
     webBadge: '🌐 Web sources',
     webSupHeading: 'Web supplement',
-    webSearching: 'Searching the web — a supplement follows…',
+    webSearching: 'Searching the web — the main answer above is not yet web-verified; a supplement follows…',
+    partialNotice: 'Answer ended early — check the ending',
+    cancelledNotice: 'Generation stopped',
+    partialTag: 'partial',
     resume: 'Resume',
     resumeSetTitle: (name: string, chars: number) =>
       `Resume: ${name} (${chars} chars) — click to replace (.md/.txt/.docx/.pdf/.pptx)`,
@@ -1710,6 +1728,10 @@ const en: Dict = {
     deviceNote: 'The list refreshes when Settings opens — re-open Settings after plugging a mic in.',
     hotkeyShot: 'Screenshot Q&A hotkey (full-screen capture: bank → AI → web; use the 📷 button to crop first)',
     hotkeyAnswer: 'Answer hotkey (answer their latest line)',
+    passThroughInStealth: 'Mouse click-through in stealth (recommended)',
+    passThroughHint:
+      'While content protection is on, clicks and hovers pass straight through this window to the app underneath: nobody on a shared screen sees cursor shape changes, hover highlights or black boxes, and dropdowns/tooltips render inside the protected window. Press the interact hotkey to click the overlay; clicking another app restores click-through automatically.',
+    hotkeyInteract: 'Toggle click-through / interactive hotkey',
     examSection: 'Exam mode',
     examHint: 'The small assessment window. These hotkeys work above any other app.',
     hotkeyExamOpen: 'Open the exam window',

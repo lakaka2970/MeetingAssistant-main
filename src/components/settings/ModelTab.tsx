@@ -3,6 +3,7 @@ import { ThinkingSelect } from './ThinkingSelect';
 import type { SettingsDraft } from './useSettingsDraft';
 import type { ThinkingBinding } from './types';
 
+import { SafeSelect } from '../SafeSelect';
 /**
  * The primary answer model in one place: provider, endpoint, key, answer
  * language and its 思考强度 default. baseUrl/model used to hide in 高级 —
@@ -52,13 +53,13 @@ export function ModelTab({ d }: { d: SettingsDraft }) {
       <ThinkingSelect label={t.settings.thinkingLabel} binding={defaultBinding} />
       <div className="settings-row">
         <label>{t.settings.answerLangLabel}</label>
-        <select
+        <SafeSelect
           value={d.answerLang}
           onChange={(e) => d.setAnswerLang(e.target.value as typeof d.answerLang)}
         >
           <option value="chinese">{t.settings.answerLangZh}</option>
           <option value="english">{t.settings.answerLangEn}</option>
-        </select>
+        </SafeSelect>
       </div>
 
       {/* routing is configured on its own tab; when it is on, show what the

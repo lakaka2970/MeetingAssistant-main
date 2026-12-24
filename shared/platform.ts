@@ -73,13 +73,15 @@ export function defaultHotkeysForPlatform(platform: string): {
   shot: string;
   /** answer the latest transcript line — the only trigger left when the window is hidden */
   answer: string;
+  /** toggle mouse pass-through vs operable overlay during stealth */
+  interact: string;
 } {
   if (platform === 'darwin') {
     // Cmd+Alt+A is owned by common Mac tools (clipboard managers, WeChat/QQ's
     // screenshot grab), so the answer trigger lands on D there; Windows stays on A.
-    return { toggle: 'Command+B', shot: 'Command+Shift+S', answer: 'Command+Alt+D' };
+    return { toggle: 'Command+B', shot: 'Command+Shift+S', answer: 'Command+Alt+D', interact: 'Command+Alt+P' };
   }
-  return { toggle: 'Control+B', shot: 'Control+Shift+S', answer: 'Control+Alt+A' };
+  return { toggle: 'Control+B', shot: 'Control+Shift+S', answer: 'Control+Alt+A', interact: 'Control+Alt+P' };
 }
 
 export function whisperExecutionProvidersForPlatform(

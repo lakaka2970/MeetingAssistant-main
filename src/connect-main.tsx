@@ -9,6 +9,8 @@ import { createRoot } from 'react-dom/client';
 import { ConnectApp } from './connect/ConnectApp';
 import './connect/connect.css';
 
+import { installProtectedDomGuards } from './protectedDom';
+installProtectedDomGuards({ forceCursorDefault: true });
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ConnectApp />

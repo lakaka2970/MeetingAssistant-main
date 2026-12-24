@@ -30,6 +30,22 @@ export const DEFAULT_RICHNESS: AnswerRichness = 'standard';
 export const DEFAULT_EXPERTISE: AnswerExpertise = 'professional';
 
 /**
+ * Factual interview answers default to a lower sampling temperature (0.25 vs
+ * the chat-adapter generic 0.5) so figures/terms are steadier and hallucination
+ * is less tempting. A/B-tunable via settings.llm.answerTemperature.
+ */
+export const DEFAULT_ANSWER_TEMPERATURE = 0.25;
+
+export function sanitizeAnswerTemperature(
+  value: unknown,
+  fallback = DEFAULT_ANSWER_TEMPERATURE,
+): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 2
+    ? value
+    : fallback;
+}
+
+/**
  * 精简/标准 是照着念的档位，代码念不出来：默认用文字讲思路，确需示意时留一个
  * 三行内的最小片段（原 linux-support 分支的"最多 3 行"与此合并为一条）。
  */

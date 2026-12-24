@@ -65,6 +65,8 @@ function settings(over: Partial<PublicSettings> = {}): PublicSettings {
       hotkeyToggle: 'Control+Shift+M',
       hotkeyShot: 'Control+Shift+S',
       hotkeyAnswer: 'Control+Alt+A',
+      hotkeyInteract: 'Control+Alt+P',
+      passThroughInStealth: true,
       railSplit: 0.16,
       panelAlpha: 1,
       overlayAlpha: true,
